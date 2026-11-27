@@ -225,6 +225,8 @@ a { color: inherit; text-decoration: none; }
   background: var(--brand-soft); color: var(--brand); font-weight: 600; font-size: 0.95rem; text-decoration: none;
 }
 .auth-install .i { width: 20px; height: 20px; }
+.privacy-link { margin: 12px 0 0; }
+.privacy-link a { color: var(--brand); font-weight: 600; text-decoration: none; }
 .terms { text-align: center; color: var(--text-2); font-size: 0.82rem; margin-top: 14px; }
 .terms .link-btn { font-size: 0.82rem; padding: 0; }
 .lang-row { display: flex; gap: 20px; justify-content: center; margin-top: 22px; color: var(--text-2); }

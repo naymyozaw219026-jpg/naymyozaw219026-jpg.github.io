@@ -2,7 +2,7 @@
   "relation": ["delegate_permission/common.handle_all_urls"],
   "target": {
     "namespace": "android_app",
-    "package_name": "com.zaw.smsvideocall",
+    "package_name": "com.zaw.fitasocial",
     "sha256_cert_fingerprints": ["90:41:29:74:3C:B8:6A:26:66:13:A6:41:87:7C:D9:7B:05:9A:6A:32:3B:DE:13:A9:11:E1:EC:C1:79:FC:77:E6"]
   }
 }]

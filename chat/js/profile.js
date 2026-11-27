@@ -12,7 +12,7 @@ import {
 } from "./push.js";
 import { refreshPresence } from "./presence.js";
 import { soundsOn, vibrationOn } from "./sounds.js";
-import { showPrivacy } from "./auth.js";
+import { showPrivacy, privacyLink } from "./auth.js";
 import { shareMyUsername } from "./contacts.js";
 
 const PHONE = /^[0-9+() -]{0,20}$/;
@@ -431,7 +431,7 @@ function aboutPage(box) {
         ? el("button", { class: "btn primary", type: "button", onclick: installApp, style: { marginTop: "12px" } }, icon("install"), t("installApp"))
         : null),
     card(t("privacyTitle"),
-      el("div", { class: "prose" }, el("p", {}, t("privacyText", { days: CONFIG.MEDIA_KEEP_DAYS })))),
+      el("div", { class: "prose" }, el("p", {}, t("privacyText", { days: CONFIG.MEDIA_KEEP_DAYS })), privacyLink())),
     card("",
       el("button", { class: "btn", type: "button", onclick: checkForUpdate }, icon("download"), t("checkUpdates")),
       el("button", { class: "btn", type: "button", onclick: () => shareText(location.origin + location.pathname, t("linkCopied")) }, icon("share"), t("shareApp"))),

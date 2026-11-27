@@ -1,7 +1,7 @@
 // Log in, create account, Google sign-in, "forgot password", and picking a username (Google accounts).
 import { sb, state, rpc, loadMe, usernameToEmail } from "./db.js";
 import { CONFIG } from "./config.js";
-import { $, $$, errorText, initPasswordEyes, alertDialog, setBusy, toast } from "./ui.js";
+import { $, $$, el, errorText, initPasswordEyes, alertDialog, setBusy, toast } from "./ui.js";
 import { t } from "./i18n.js";
 import { uploadAvatar } from "./media.js";
 import { canInstall, installApp, isStandalone } from "./push.js";
@@ -238,5 +238,11 @@ function forgotPassword() {
 }
 
 export function showPrivacy() {
-  alertDialog({ title: t("privacyTitle"), text: t("privacyText", { days: CONFIG.MEDIA_KEEP_DAYS }) });
+  alertDialog({ title: t("privacyTitle"), text: t("privacyText", { days: CONFIG.MEDIA_KEEP_DAYS }), extra: privacyLink() });
+}
+
+/** Link to the full privacy policy web page (the one given to Google Play). */
+export function privacyLink() {
+  return el("p", { class: "privacy-link" },
+    el("a", { href: CONFIG.PRIVACY_URL, target: "_blank", rel: "noopener" }, t("fullPrivacy")));
 }
