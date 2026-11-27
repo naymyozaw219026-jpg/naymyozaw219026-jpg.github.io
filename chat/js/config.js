@@ -1,0 +1,30 @@
+// =====================================================================
+// App settings. Fill in SUPABASE_URL and SUPABASE_KEY (README.md, step 4).
+// The publishable (anon) key is meant to be public: it is safe in this file.
+// NEVER put the "secret" or "service_role" key here.
+// =====================================================================
+export const CONFIG = {
+  SUPABASE_URL: "https://atpdxvbczshhbmhhvenh.supabase.co",   // the "Fita Social" project
+  SUPABASE_KEY: "sb_publishable_iRxBm3q5ffF3BfMgQyRQcA_-6LjaoRr",   // publishable key (public by design)
+
+  // Show "Continue with Google" — switch on only after README step 6 (Google setup).
+  GOOGLE_LOGIN: false,
+
+  // For notifications: the public half of the key pair in supabase/secrets.env (README step 8).
+  VAPID_PUBLIC_KEY: "BML2b0DIo2yxGZxTGigz7Bf732Uhfdh0Z6ixOo2GJOV9-cdPXmcJawnkgymtCMhsf8I0PUhflZahzDOrpdsrpGQ",
+
+  // People log in with a username; Supabase needs an e-mail, so the app turns
+  // "maung" into "maung@<this domain>" behind the scenes. No e-mail is ever sent.
+  // The domain must exist in DNS (Supabase may check that); this one is your own GitHub Pages
+  // address, which accepts no mail, so these addresses can never reach anyone.
+  // Do not change this after people have signed up, or they can no longer log in.
+  USERNAME_EMAIL_DOMAIN: "naymyozaw219026-jpg.github.io",
+
+  APP_NAME: "Fita Social",
+  APP_VERSION: "1.0.1",
+  PAGE_SIZE: 50,            // messages loaded at a time
+  MEDIA_KEEP_DAYS: 30,      // photos/videos are removed after this many days (free storage is 1 GB)
+  MAX_VIDEO_MB: 50,         // Supabase free plan: 50 MB per file
+  IMAGE_MAX_SIDE: 1600,     // photos are resized to at most this many pixels before sending
+  RING_SECONDS: 45,         // how long a call rings before it counts as missed
+};

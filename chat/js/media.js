@@ -1,0 +1,364 @@
+// Photos and videos: shrinking photos, video thumbnails, uploads with progress,
+// private links to files, the full-screen viewer, and removing files older than 30 days.
+import { sb, state } from "./db.js";
+import { CONFIG } from "./config.js";
+import { $, el, icon, formatDuration, trackOverlay, untrackOverlay, toast, errorText } from "./ui.js";
+import { t } from "./i18n.js";
+
+// ---------------------------------------------------------------------
+// Preparing files
+// ---------------------------------------------------------------------
+
+async function loadImage(file) {
+  if ("createImageBitmap" in window) {
+    try {
+      const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+      return { source: bitmap, width: bitmap.width, height: bitmap.height, done: () => bitmap.close?.() };
+    } catch {
+      // fall back to <img>
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.src = url;
+  try {
+    await img.decode();
+  } catch {
+    URL.revokeObjectURL(url);
+    throw new Error(t("errImage"));
+  }
+  return { source: img, width: img.naturalWidth, height: img.naturalHeight, done: () => URL.revokeObjectURL(url) };
+}
+
+/** Resizes a photo to at most maxSide pixels and saves it as JPEG. -> { blob, width, height, mime } */
+export async function compressImage(file, maxSide = CONFIG.IMAGE_MAX_SIDE, quality = 0.82) {
+  const image = await loadImage(file);
+  try {
+    // Small GIFs keep their animation.
+    if (file.type === "image/gif" && file.size < 4 * 1024 * 1024) {
+      return { blob: file, width: image.width, height: image.height, mime: "image/gif" };
+    }
+    const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
+    const width = Math.max(1, Math.round(image.width * scale));
+    const height = Math.max(1, Math.round(image.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff";   // transparent PNGs get a white background in JPEG
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(image.source, 0, 0, width, height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+    if (!blob) throw new Error(t("errImage"));
+    return { blob, width, height, mime: "image/jpeg" };
+  } finally {
+    image.done();
+  }
+}
+
+/** Size, length and a thumbnail of a video. Videos the browser cannot play still send, without thumbnail. */
+export function videoInfo(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    const info = { width: 0, height: 0, duration: 0, poster: null };
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      URL.revokeObjectURL(url);
+      video.removeAttribute("src");
+      resolve(info);
+    };
+    const timer = setTimeout(finish, 15000);
+    video.preload = "metadata";
+    video.muted = true;
+    video.playsInline = true;
+    video.addEventListener("loadedmetadata", () => {
+      info.width = video.videoWidth;
+      info.height = video.videoHeight;
+      info.duration = Number.isFinite(video.duration) ? video.duration : 0;
+      video.currentTime = Math.min(0.5, info.duration / 2 || 0);
+    });
+    video.addEventListener("seeked", () => {
+      try {
+        const scale = Math.min(1, 640 / Math.max(info.width, info.height, 1));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(info.width * scale));
+        canvas.height = Math.max(1, Math.round(info.height * scale));
+        canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => {
+          info.poster = blob;
+          clearTimeout(timer);
+          finish();
+        }, "image/jpeg", 0.72);
+      } catch {
+        clearTimeout(timer);
+        finish();
+      }
+    });
+    video.addEventListener("error", () => {
+      clearTimeout(timer);
+      finish();
+    });
+    video.src = url;
+  });
+}
+
+// ---------------------------------------------------------------------
+// Uploading (with progress, which the Supabase library does not offer)
+// ---------------------------------------------------------------------
+
+/**
+ * Uploads a file to storage. onProgress(0..1). Pass an AbortSignal to cancel.
+ * Rejects with Error(message) from the server, TypeError on network failure, or AbortError.
+ */
+export async function uploadFile(bucket, path, blob, contentType, { onProgress, signal, upsert = false } = {}) {
+  const { data } = await sb.auth.getSession();   // a fresh access token
+  const token = data.session?.access_token;
+  if (!token) throw new Error(t("errSession"));
+  const url = `${CONFIG.SUPABASE_URL}/storage/v1/object/${bucket}/${path.split("/").map(encodeURIComponent).join("/")}`;
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    xhr.setRequestHeader("apikey", CONFIG.SUPABASE_KEY);
+    xhr.setRequestHeader("x-upsert", upsert ? "true" : "false");
+    xhr.setRequestHeader("cache-control", "max-age=31536000");
+    xhr.setRequestHeader("Content-Type", contentType || "application/octet-stream");
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress?.(e.loaded / e.total);
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) return resolve();
+      let message = `HTTP ${xhr.status}`;
+      try {
+        const body = JSON.parse(xhr.responseText);
+        message = body.message || body.error || message;
+      } catch {
+        // keep the status text
+      }
+      if (xhr.status === 413 || /size/i.test(message)) message = t("errTooBig", { mb: CONFIG.MAX_VIDEO_MB });
+      reject(new Error(message));
+    };
+    xhr.onerror = () => reject(new TypeError("network"));
+    xhr.onabort = () => reject(new DOMException("cancelled", "AbortError"));
+    signal?.addEventListener("abort", () => xhr.abort());
+    xhr.send(blob);
+  });
+}
+
+/** Saves a new profile photo and returns its public address. */
+export async function uploadAvatar(userId, file) {
+  const { blob } = await compressImage(file, 512, 0.86);
+  const path = `${userId}/avatar-${Date.now()}.jpg`;
+  await uploadFile("avatars", path, blob, "image/jpeg");
+  removeOldAvatars(userId, path).catch(() => {});   // tidy-up only
+  return sb.storage.from("avatars").getPublicUrl(path).data.publicUrl;
+}
+
+export async function removeOldAvatars(userId, keepPath = "") {
+  const { data } = await sb.storage.from("avatars").list(userId, { limit: 100 });
+  const old = (data || []).map((f) => `${userId}/${f.name}`).filter((p) => p !== keepPath);
+  if (old.length) await sb.storage.from("avatars").remove(old);
+}
+
+export async function removeMediaFiles(paths) {
+  const list = paths.filter(Boolean);
+  if (list.length) await sb.storage.from("media").remove(list);
+}
+
+// ---------------------------------------------------------------------
+// Private links to chat files (valid one hour, cached)
+// ---------------------------------------------------------------------
+
+const urlCache = new Map();   // path -> { url, expires }
+
+export async function signedUrl(path, download = "") {
+  if (!download) {
+    const cached = urlCache.get(path);
+    if (cached && cached.expires > Date.now() + 120000) return cached.url;
+  }
+  const { data, error } = await sb.storage.from("media").createSignedUrl(path, 3600, download ? { download } : undefined);
+  if (error) throw error;
+  if (!download) urlCache.set(path, { url: data.signedUrl, expires: Date.now() + 3600 * 1000 });
+  return data.signedUrl;
+}
+
+export function clearUrlCache() {
+  urlCache.clear();
+}
+
+/** Settings > Data usage: "always" | "wifi" | "never" */
+export function autoDownloadAllowed() {
+  const pref = localStorage.getItem("autoDownload") || "always";
+  if (pref === "always") return true;
+  if (pref === "never") return false;
+  const type = navigator.connection?.type;
+  return !type || type === "wifi" || type === "ethernet";
+}
+
+// ---------------------------------------------------------------------
+// The photo / video inside a chat bubble
+// ---------------------------------------------------------------------
+
+const lazy = "IntersectionObserver" in window
+  ? new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        lazy.unobserve(entry.target);
+        entry.target._load?.();
+      }
+    }, { rootMargin: "300px" })
+  : null;
+
+function loadWhenVisible(node, load) {
+  node._load = load;
+  if (lazy) lazy.observe(node);
+  else load();
+}
+
+/**
+ * The media part of a message. message.local = { url, progress } while uploading.
+ * onOpen() is called when tapped (opens the viewer).
+ */
+export function mediaContent(message, onOpen) {
+  const meta = message.meta || {};
+  const isVideo = message.kind === "video";
+  if (!message.local && (meta.expired || !message.media_path)) {
+    return el("div", { class: "media-placeholder" }, icon(isVideo ? "video" : "image"), t(isVideo ? "videoExpired" : "photoExpired"));
+  }
+
+  const box = el("button", { class: "media-box", type: "button", "aria-label": t(isVideo ? "video" : "photo") });
+  if (meta.width && meta.height) box.style.aspectRatio = `${meta.width} / ${meta.height}`;
+  else box.style.aspectRatio = isVideo ? "16 / 9" : "4 / 3";
+
+  const img = el("img", { alt: "", class: isVideo ? "poster" : "" });
+  box.append(img);
+  if (isVideo) {
+    box.append(el("span", { class: "play" }, icon("play")));
+    if (meta.duration) box.append(el("span", { class: "duration" }, formatDuration(meta.duration)));
+  }
+
+  if (message.local) {
+    if (message.local.url) img.src = message.local.url;
+    else img.hidden = true;
+    box.append(el("span", { class: "progress" }, `${Math.round((message.local.progress || 0) * 100)}%`));
+    box.disabled = true;
+    return box;
+  }
+
+  const path = isVideo ? meta.poster_path : message.media_path;
+  const show = () => {
+    if (!path) {
+      img.hidden = true;
+      return;
+    }
+    signedUrl(path).then((url) => (img.src = url)).catch(() => (img.hidden = true));
+  };
+
+  if (isVideo || autoDownloadAllowed()) {
+    loadWhenVisible(box, show);
+    box.addEventListener("click", () => onOpen());
+  } else {
+    // Data saving: show the photo only after a tap.
+    const cover = el("span", { class: "tap-load" }, icon("download"), meta.size ? `${t("tapToLoad")} · ${Math.round(meta.size / 1024)} KB` : t("tapToLoad"));
+    box.append(cover);
+    box.addEventListener("click", () => {
+      if (cover.isConnected) {
+        cover.remove();
+        show();
+      } else {
+        onOpen();
+      }
+    });
+  }
+  return box;
+}
+
+// ---------------------------------------------------------------------
+// Full-screen viewer
+// ---------------------------------------------------------------------
+
+function onViewerBack() {
+  hideViewer();
+}
+
+function hideViewer() {
+  const viewer = $("#viewer");
+  viewer.hidden = true;
+  viewer.querySelector("video")?.pause();
+  $("#viewer-stage").replaceChildren();
+}
+
+$("#viewer-close")?.addEventListener("click", async () => {
+  hideViewer();
+  await untrackOverlay(onViewerBack);
+});
+
+export async function openViewer(message, title = "") {
+  const isVideo = message.kind === "video";
+  const viewer = $("#viewer");
+  const stage = $("#viewer-stage");
+  stage.replaceChildren(el("div", { class: "splash-dots" }, el("span"), el("span"), el("span")));
+  $("#viewer-title").textContent = title;
+  const download = $("#viewer-download");
+  download.removeAttribute("href");
+  viewer.hidden = false;
+  trackOverlay(onViewerBack);
+
+  try {
+    const url = await signedUrl(message.media_path);
+    if (viewer.hidden) return;
+    if (isVideo) {
+      const video = el("video", { src: url, controls: true, autoplay: true, playsinline: true });
+      stage.replaceChildren(video);
+    } else {
+      const img = el("img", { src: url, alt: "" });
+      let lastTap = 0;
+      img.addEventListener("click", () => {
+        const now = Date.now();
+        if (now - lastTap < 350) img.classList.toggle("zoomed");
+        lastTap = now;
+      });
+      stage.replaceChildren(img);
+    }
+    const ext = (message.media_path.split(".").pop() || (isVideo ? "mp4" : "jpg")).toLowerCase();
+    const name = `${CONFIG.APP_NAME.replace(/\s+/g, "-")}-${new Date(message.created_at).toISOString().slice(0, 10)}.${ext}`;
+    download.href = await signedUrl(message.media_path, name);
+    download.setAttribute("download", name);
+  } catch (error) {
+    stage.replaceChildren(el("p", { class: "hint" }, errorText(error)));
+  }
+}
+
+/** Opens the "save" link for a message's file (from the message menu). */
+export async function saveMedia(message) {
+  try {
+    const ext = (message.media_path.split(".").pop() || "jpg").toLowerCase();
+    const name = `${CONFIG.APP_NAME.replace(/\s+/g, "-")}-${Date.now()}.${ext}`;
+    const url = await signedUrl(message.media_path, name);
+    const a = el("a", { href: url, download: name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+  } catch (error) {
+    toast(errorText(error));
+  }
+}
+
+// ---------------------------------------------------------------------
+// Old files: the sender's phone removes its own photos/videos after MEDIA_KEEP_DAYS
+// ---------------------------------------------------------------------
+
+export async function cleanupExpiredMedia() {
+  if (!state.me) return;
+  const last = Number(localStorage.getItem("mediaCleanupAt") || 0);
+  if (Date.now() - last < 12 * 3600 * 1000) return;
+  localStorage.setItem("mediaCleanupAt", String(Date.now()));
+  const { data, error } = await sb.rpc("my_expired_media", { days: CONFIG.MEDIA_KEEP_DAYS });
+  if (error || !data?.length) return;
+  await removeMediaFiles(data.flatMap((row) => [row.media_path, row.poster_path]));
+  await sb.rpc("mark_media_expired", { ids: data.map((row) => row.id) });
+}

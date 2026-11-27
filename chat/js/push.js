@@ -1,0 +1,242 @@
+// Notifications (Web Push), the offline/service worker, and "install the app".
+import { sb, state, rpc } from "./db.js";
+import { CONFIG } from "./config.js";
+import { el, icon, toast, alertDialog } from "./ui.js";
+import { t } from "./i18n.js";
+
+let registration = null;
+let installEvent = null;
+let swReady = Promise.resolve(null);
+
+// ---------------------------------------------------------------------
+// Service worker (offline start-up, notifications)
+// ---------------------------------------------------------------------
+
+export function registerServiceWorker() {
+  const secure = location.protocol === "https:" || ["localhost", "127.0.0.1"].includes(location.hostname);
+  if (!("serviceWorker" in navigator) || !secure) return;
+  swReady = navigator.serviceWorker.register("sw.js").then((reg) => {
+    registration = reg;
+    return reg;
+  }).catch((error) => {
+    console.warn("service worker", error);
+    return null;
+  });
+  // A tapped notification asks an open app window to go to a chat or call.
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    if (event.data?.type === "navigate" && typeof event.data.url === "string" && event.data.url.startsWith("#/")) {
+      location.hash = event.data.url;
+    }
+  });
+}
+
+/** Settings > About: look for a new version and reload into it. */
+export async function checkForUpdate() {
+  const reg = await swReady;
+  try {
+    await reg?.update();
+  } catch {
+    // offline
+  }
+  if ("caches" in window) {
+    const keys = await caches.keys();
+    await Promise.all(keys.map((key) => caches.delete(key)));
+  }
+  location.reload();
+}
+
+// ---------------------------------------------------------------------
+// Install
+// ---------------------------------------------------------------------
+
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  installEvent = event;
+  document.dispatchEvent(new Event("installchange"));
+});
+window.addEventListener("appinstalled", () => {
+  installEvent = null;
+  localStorage.setItem("dismiss:install", "1");
+  document.dispatchEvent(new Event("installchange"));
+});
+
+export const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+export const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+export const canInstall = () => Boolean(installEvent) || (isIos() && !isStandalone());
+
+export async function installApp() {
+  if (installEvent) {
+    installEvent.prompt();
+    await installEvent.userChoice.catch(() => null);
+    installEvent = null;
+    document.dispatchEvent(new Event("installchange"));
+    return;
+  }
+  alertDialog({ title: t("installTitle"), text: isIos() ? t("installIos") : t("installAndroid") });
+}
+
+// ---------------------------------------------------------------------
+// Push notifications
+// ---------------------------------------------------------------------
+
+export function pushSupported() {
+  return Boolean(registration) && "PushManager" in window && "Notification" in window;
+}
+
+/** "unsupported" | "denied" | "on" | "off" */
+export async function pushState() {
+  await swReady;
+  if (!pushSupported()) return "unsupported";
+  if (Notification.permission === "denied") return "denied";
+  const sub = await registration.pushManager.getSubscription();
+  return sub && Notification.permission === "granted" && localStorage.getItem("pushWanted") !== "0" ? "on" : "off";
+}
+
+function keyBytes(base64url) {
+  const padding = "=".repeat((4 - (base64url.length % 4)) % 4);
+  const raw = atob((base64url + padding).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+async function subscription(create) {
+  let sub = await registration.pushManager.getSubscription();
+  if (sub || !create) return sub;
+  const options = { userVisibleOnly: true, applicationServerKey: keyBytes(CONFIG.VAPID_PUBLIC_KEY) };
+  try {
+    sub = await registration.pushManager.subscribe(options);
+  } catch (error) {
+    // A subscription made with an older key: replace it.
+    if (error?.name === "InvalidStateError") {
+      await (await registration.pushManager.getSubscription())?.unsubscribe();
+      sub = await registration.pushManager.subscribe(options);
+    } else {
+      throw error;
+    }
+  }
+  return sub;
+}
+
+async function saveSubscription(sub) {
+  const json = sub.toJSON();
+  await rpc("save_push_subscription", {
+    p_endpoint: json.endpoint,
+    p_p256dh: json.keys.p256dh,
+    p_auth: json.keys.auth,
+    p_user_agent: navigator.userAgent,
+  });
+}
+
+export async function enablePush() {
+  await swReady;
+  if (!pushSupported()) {
+    toast(isIos() && !isStandalone() ? t("pushIosInstallFirst") : t("pushUnsupported"), 6000);
+    return false;
+  }
+  const permission = await Notification.requestPermission();
+  if (permission !== "granted") {
+    toast(t("pushDenied"), 6000);
+    return false;
+  }
+  try {
+    await saveSubscription(await subscription(true));
+    localStorage.setItem("pushWanted", "1");
+    return true;
+  } catch (error) {
+    toast(t("errGeneric", { msg: error.message || error }), 6000);
+    return false;
+  }
+}
+
+export async function disablePush() {
+  await swReady;
+  const sub = registration ? await registration.pushManager.getSubscription() : null;
+  if (sub) {
+    await rpc("remove_push_subscription", { p_endpoint: sub.endpoint }).catch(() => {});
+    await sub.unsubscribe().catch(() => {});
+  }
+  localStorage.setItem("pushWanted", "0");
+}
+
+/** After logging in: make sure this phone's notifications go to the person now logged in. */
+export async function onLogin() {
+  await swReady;
+  if (!pushSupported() || Notification.permission !== "granted" || localStorage.getItem("pushWanted") === "0") return;
+  try {
+    await saveSubscription(await subscription(true));
+  } catch {
+    // try again next time
+  }
+}
+
+/** Before logging out: stop sending this person's notifications to this phone. */
+export async function onLogout() {
+  await swReady;
+  const sub = registration ? await registration.pushManager.getSubscription() : null;
+  if (sub) await rpc("remove_push_subscription", { p_endpoint: sub.endpoint }).catch(() => {});
+}
+
+/** Ask the server to notify the other person (fire and forget). */
+export function notifyMessage(messageId) {
+  invokeQuietly({ type: "message", message_id: messageId });
+}
+
+export function notifyCall(callId) {
+  invokeQuietly({ type: "call", call_id: callId });
+}
+
+export async function sendTestNotification() {
+  const { data, error } = await sb.functions.invoke("send-push", { body: { type: "test" } });
+  if (error) throw error;
+  return data;
+}
+
+function invokeQuietly(body) {
+  if (!state.session) return;
+  sb.functions.invoke("send-push", { body }).catch(() => {});
+}
+
+// ---------------------------------------------------------------------
+// Banners at the top of the chat list (notifications, install)
+// ---------------------------------------------------------------------
+
+const dismissed = (name) => localStorage.getItem(`dismiss:${name}`) === "1";
+
+export function renderBanners(container) {
+  if (!container) return;
+  const items = [];
+  if (pushSupported() && Notification.permission === "default" && !dismissed("push")) {
+    items.push(banner("bell", t("bannerPushTitle"), t("bannerPushText"), t("turnOn"), "push", async () => {
+      await enablePush();
+      renderBanners(container);
+    }));
+  }
+  if (!isStandalone() && canInstall() && !dismissed("install")) {
+    items.push(banner("install", t("bannerInstallTitle"), t("bannerInstallText"), t("install"), "install", async () => {
+      await installApp();
+      renderBanners(container);
+    }));
+  }
+  container.replaceChildren(...items);
+}
+
+function banner(iconName, title, text, action, name, onClick) {
+  const node = el("div", { class: "banner" },
+    icon(iconName),
+    el("p", {}, el("b", {}, title), text),
+    el("button", { class: "btn small", type: "button", onclick: onClick }, action),
+    el("button", {
+      class: "x",
+      type: "button",
+      "aria-label": t("close"),
+      onclick: () => {
+        localStorage.setItem(`dismiss:${name}`, "1");
+        node.remove();
+      },
+    }, icon("close")));
+  return node;
+}
+
+document.addEventListener("installchange", () => {
+  const area = document.getElementById("banner-area");
+  if (area && state.me) renderBanners(area);
+});

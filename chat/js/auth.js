@@ -1,0 +1,227 @@
+// Log in, create account, Google sign-in, "forgot password", and picking a username (Google accounts).
+import { sb, state, rpc, loadMe, usernameToEmail } from "./db.js";
+import { CONFIG } from "./config.js";
+import { $, $$, errorText, initPasswordEyes, alertDialog, setBusy, toast } from "./ui.js";
+import { t } from "./i18n.js";
+import { uploadAvatar } from "./media.js";
+
+const USERNAME = /^[a-z0-9_]{3,20}$/;
+const PHONE = /^[0-9+() -]{0,20}$/;
+let signupPhoto = null;   // File chosen on the sign-up page
+let codeRequired = false;
+
+export function initAuth() {
+  initPasswordEyes($("#screen-login"));
+  initPasswordEyes($("#screen-signup"));
+
+  // Usernames are lowercase without spaces: fix them while typing.
+  $$('input[name="username"]').forEach((input) =>
+    input.addEventListener("input", () => {
+      const fixed = input.value.toLowerCase().replace(/\s+/g, "");
+      if (fixed !== input.value) input.value = fixed;
+    }));
+
+  $("#login-form").addEventListener("submit", login);
+  $("#signup-form").addEventListener("submit", signup);
+  $("#username-form").addEventListener("submit", completeProfile);
+  $("#btn-forgot").addEventListener("click", forgotPassword);
+  $("#signup-photo").addEventListener("click", () => pickPhoto());
+  $$("[data-google-login]").forEach((button) => button.addEventListener("click", googleLogin));
+  $$(".google-area").forEach((area) => (area.hidden = !CONFIG.GOOGLE_LOGIN));
+  $$("[data-show-privacy]").forEach((button) => button.addEventListener("click", showPrivacy));
+  $$("[data-logout]").forEach((button) => button.addEventListener("click", () => sb.auth.signOut()));
+}
+
+async function refreshSignupCode() {
+  try {
+    codeRequired = Boolean(await rpc("signup_code_required"));
+  } catch {
+    codeRequired = false;
+  }
+  $$("[data-signup-code]").forEach((field) => (field.hidden = !codeRequired));
+}
+
+export function showLogin() {
+  $("#login-form .form-error").textContent = "";
+}
+
+export function showSignup() {
+  $("#signup-form .form-error").textContent = "";
+  refreshSignupCode();
+}
+
+export function showUsernameScreen() {
+  const form = $("#username-form");
+  form.querySelector(".form-error").textContent = "";
+  if (!form.displayName.value) form.displayName.value = state.me?.display_name || "";
+  refreshSignupCode();
+}
+
+// --- log in ---
+
+async function login(event) {
+  event.preventDefault();
+  const form = event.target;
+  const fail = (message) => (form.querySelector(".form-error").textContent = message);
+  fail("");
+  const username = form.username.value.trim().toLowerCase();
+  const password = form.password.value;
+  if (!USERNAME.test(username)) return fail(t("errUsername"));
+  if (!password) return fail(t("errPasswordEmpty"));
+
+  const button = form.querySelector('[type="submit"]');
+  setBusy(button, true);
+  try {
+    const { error } = await sb.auth.signInWithPassword({ email: usernameToEmail(username), password });
+    if (error) {
+      const wrong = error.code === "invalid_credentials" || /invalid login/i.test(error.message);
+      return fail(wrong ? t("errLogin") : authErrorText(error));
+    }
+    form.password.value = "";
+    // app.js (onAuthStateChange) opens the chat list.
+  } catch (error) {
+    fail(errorText(error));
+  } finally {
+    setBusy(button, false);
+  }
+}
+
+// --- create account ---
+
+function pickPhoto() {
+  const input = $("#file-avatar");
+  input.value = "";
+  input.onchange = () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) return toast(t("errImage"));
+    signupPhoto = file;
+    const img = $("#signup-photo img");
+    if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+    img.src = URL.createObjectURL(file);
+    img.hidden = false;
+  };
+  input.click();
+}
+
+async function signup(event) {
+  event.preventDefault();
+  const form = event.target;
+  const fail = (message) => (form.querySelector(".form-error").textContent = message);
+  fail("");
+
+  const displayName = form.displayName.value.trim();
+  const username = form.username.value.trim().toLowerCase();
+  const phone = form.phone.value.trim();
+  const password = form.password.value;
+  const code = form.signupCode.value.trim();
+  if (!displayName) return fail(t("errDisplayName"));
+  if (!USERNAME.test(username)) return fail(t("errUsername"));
+  if (!PHONE.test(phone)) return fail(t("errPhone"));
+  if (password.length < 6) return fail(t("errPassword"));
+  if (password !== form.password2.value) return fail(t("errPasswordMatch"));
+
+  const button = form.querySelector('[type="submit"]');
+  setBusy(button, true);
+  try {
+    if (!(await rpc("username_available", { name: username }))) return fail(t("errUsernameTaken"));
+    if (codeRequired && !(await rpc("signup_code_valid", { code }))) return fail(t("errSignupCode"));
+
+    const { data, error } = await sb.auth.signUp({
+      email: usernameToEmail(username),
+      password,
+      options: { data: { username, display_name: displayName, phone, signup_code: code } },
+    });
+    if (error) return fail(authErrorText(error));
+    // With "Confirm email" switched on, Supabase creates the user but gives no session.
+    if (!data.session) return fail(t("errConfirmEmail"));
+
+    if (signupPhoto) {
+      try {
+        const url = await uploadAvatar(data.user.id, signupPhoto);
+        await sb.from("profiles").update({ avatar_url: url }).eq("id", data.user.id);
+        if (state.me?.id === data.user.id) state.me.avatar_url = url;
+        document.dispatchEvent(new Event("profilechange"));
+      } catch {
+        toast(t("errPhotoUpload"));
+      }
+      signupPhoto = null;
+    }
+    form.reset();
+    $("#signup-photo img").hidden = true;
+  } catch (error) {
+    fail(errorText(error));
+  } finally {
+    setBusy(button, false);
+  }
+}
+
+function authErrorText(error) {
+  switch (error.code) {
+    case "user_already_exists":
+    case "email_exists":
+      return t("errUsernameTaken");
+    case "weak_password":
+      return t("errPassword");
+    case "email_address_invalid":
+      return t("errEmailDomain");
+    case "email_not_confirmed":
+      return t("errConfirmEmail");
+    case "over_request_rate_limit":
+    case "over_email_send_rate_limit":
+      return t("errTooManyTries");
+    case "signup_disabled":
+      return t("errSignupDisabled");
+  }
+  // "Database error saving new user": the profile could not be made (username taken meanwhile, wrong code).
+  if (/database error/i.test(error.message)) return t("errSignupFailed");
+  return errorText(error);
+}
+
+// --- Google ---
+
+async function googleLogin() {
+  const { error } = await sb.auth.signInWithOAuth({
+    provider: "google",
+    options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: "select_account" } },
+  });
+  if (error) toast(errorText(error), 6000);
+}
+
+/** Google accounts choose a username once (and give the sign-up code if one is set). */
+async function completeProfile(event) {
+  event.preventDefault();
+  const form = event.target;
+  const fail = (message) => (form.querySelector(".form-error").textContent = message);
+  fail("");
+  const username = form.username.value.trim().toLowerCase();
+  const displayName = form.displayName.value.trim();
+  if (!displayName) return fail(t("errDisplayName"));
+  if (!USERNAME.test(username)) return fail(t("errUsername"));
+
+  const button = form.querySelector('[type="submit"]');
+  setBusy(button, true);
+  try {
+    await rpc("complete_profile", { p_username: username, p_display_name: displayName, p_code: form.signupCode.value.trim() });
+    await loadMe();
+    location.replace("#/chats");
+  } catch (error) {
+    const message = error.message || "";
+    if (/taken/i.test(message)) fail(t("errUsernameTaken"));
+    else if (/sign-up code/i.test(message)) fail(t("errSignupCode"));
+    else if (/invalid username/i.test(message)) fail(t("errUsername"));
+    else fail(errorText(error));
+  } finally {
+    setBusy(button, false);
+  }
+}
+
+// --- help texts ---
+
+function forgotPassword() {
+  alertDialog({ title: t("forgotTitle"), text: t("forgotText") });
+}
+
+export function showPrivacy() {
+  alertDialog({ title: t("privacyTitle"), text: t("privacyText", { days: CONFIG.MEDIA_KEEP_DAYS }) });
+}

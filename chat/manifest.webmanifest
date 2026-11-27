@@ -1,0 +1,23 @@
+{
+  "name": "Fita Social",
+  "short_name": "Fita Social",
+  "description": "Chat. Call. Connect.",
+  "id": "./",
+  "start_url": "./#/chats",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#5b45f6",
+  "theme_color": "#5b45f6",
+  "lang": "my",
+  "categories": ["social", "communication"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Chats", "url": "./#/chats", "icons": [{ "src": "icons/icon-96.png", "sizes": "96x96", "type": "image/png" }] },
+    { "name": "Calls", "url": "./#/calls", "icons": [{ "src": "icons/icon-96.png", "sizes": "96x96", "type": "image/png" }] }
+  ]
+}

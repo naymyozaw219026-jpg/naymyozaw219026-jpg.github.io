@@ -1,0 +1,415 @@
+// Small helpers used by every screen: elements, icons, avatars, dialogs, menus, toasts, dates.
+import { getLang, t } from "./i18n.js";
+
+export const $ = (selector, root = document) => root.querySelector(selector);
+export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+
+/**
+ * el("div", { class: "x", onclick: fn }, "text", childNode)
+ * Text is always inserted as text (never as HTML), so messages cannot inject code.
+ */
+export function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key.startsWith("on") && typeof value === "function") node.addEventListener(key.slice(2), value);
+    else if (key === "class") node.className = value;
+    else if (key === "dataset") Object.assign(node.dataset, value);
+    else if (key === "style" && typeof value === "object") Object.assign(node.style, value);
+    else node.setAttribute(key, value === true ? "" : value);
+  }
+  append(node, children);
+  return node;
+}
+
+function append(node, children) {
+  for (const child of children.flat(Infinity)) {
+    if (child === undefined || child === null || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+}
+
+/** <svg class="i"><use href="#i-name"></svg> */
+export function icon(name, cls = "") {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", `i ${cls}`.trim());
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `#i-${name}`);
+  svg.append(use);
+  return svg;
+}
+
+export function setIcon(button, name) {
+  button.querySelector("use")?.setAttribute("href", `#i-${name}`);
+}
+
+export function showScreen(name) {
+  $$(".screen").forEach((s) => (s.hidden = s.id !== `screen-${name}`));
+}
+
+// --- toast ---
+
+let toastTimer;
+export function toast(message, ms = 3200) {
+  const box = $("#toast");
+  box.textContent = message;
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (box.hidden = true), ms);
+}
+
+/** Turns a Supabase / network error into a sentence for the user. */
+export function errorText(error) {
+  if (!error) return "";
+  const message = error.message || error.error_description || String(error);
+  if (error.name === "TypeError" || /failed to fetch|networkerror|network request|load failed/i.test(message)) return t("errNetwork");
+  if (/JWT|token.*expired|not signed in/i.test(message)) return t("errSession");
+  return t("errGeneric", { msg: message });
+}
+
+// --- avatars: photo, or initials on a colour picked from the user id ---
+
+const AVATAR_GRADIENTS = [
+  ["#7b5cff", "#4f46e5"], ["#3b82f6", "#1d4ed8"], ["#ec4899", "#be185d"], ["#f97316", "#c2410c"],
+  ["#14b8a6", "#0f766e"], ["#8b5cf6", "#6d28d9"], ["#06b6d4", "#0e7490"], ["#22c55e", "#15803d"],
+];
+
+/** avatar({ id, name, url }, "sm" | "" | "lg" | "xl", online) */
+export function avatar(person, size = "", online = false) {
+  const name = person?.name || "?";
+  let hash = 0;
+  for (const ch of person?.id || name) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  const [c1, c2] = AVATAR_GRADIENTS[hash % AVATAR_GRADIENTS.length];
+  const box = el("div", {
+    class: `avatar ${size} ${online ? "online" : ""}`.trim(),
+    style: { background: `linear-gradient(135deg, ${c1}, ${c2})` },
+  });
+  const initials = [...name.trim()][0]?.toUpperCase() || "?";
+  if (person?.url) {
+    const img = el("img", { src: person.url, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
+    img.addEventListener("error", () => img.replaceWith(document.createTextNode(initials)));
+    box.append(img);
+  } else {
+    box.append(initials);
+  }
+  return box;
+}
+
+/** The shape avatar() wants, from a profile row or a my_conversations() row. */
+export function personOf(row, prefix = "") {
+  return {
+    id: row[`${prefix}id`],
+    name: row[`${prefix}display_name`],
+    url: row[`${prefix}avatar_url`],
+  };
+}
+
+// --- the phone's Back button closes overlays (dialog, menu, photo viewer) first ---
+//
+// Opening an overlay adds a history entry for the same address; Back removes it and closes
+// the overlay instead of leaving the page. Closing it with a button removes that entry again.
+
+const overlayStack = [];   // close functions, newest last
+let ignorePops = 0;
+let popWaiters = [];
+
+export function trackOverlay(close) {
+  history.pushState({ overlay: true }, "");
+  overlayStack.push(close);
+}
+
+/** Call when the overlay was closed by the app (not by Back). Resolves once history is tidy. */
+export function untrackOverlay(close) {
+  const index = overlayStack.lastIndexOf(close);
+  if (index === -1) return Promise.resolve();
+  overlayStack.splice(index, 1);
+  ignorePops++;
+  return new Promise((resolve) => {
+    popWaiters.push(resolve);
+    history.back();
+  });
+}
+
+window.addEventListener("popstate", () => {
+  if (ignorePops > 0) {
+    ignorePops--;
+    const waiters = popWaiters;
+    popWaiters = [];
+    waiters.forEach((resolve) => resolve());
+    return;
+  }
+  const close = overlayStack.pop();
+  if (close) close(true);
+});
+
+// --- dialogs (instead of the browser's plain confirm/prompt) ---
+
+let dialogResolve = null;
+
+function openDialog(content, onOpen) {
+  const backdrop = $("#dialog");
+  const box = backdrop.firstElementChild;
+  box.replaceChildren(...content.filter(Boolean));
+  backdrop.hidden = false;
+  trackOverlay(onDialogBack);
+  onOpen?.(box);
+  return new Promise((resolve) => (dialogResolve = resolve));
+}
+
+function onDialogBack() {
+  $("#dialog").hidden = true;
+  const resolve = dialogResolve;
+  dialogResolve = null;
+  resolve?.(null);
+}
+
+async function closeDialog(value) {
+  if ($("#dialog").hidden) return;
+  $("#dialog").hidden = true;
+  const resolve = dialogResolve;
+  dialogResolve = null;
+  await untrackOverlay(onDialogBack);
+  resolve?.(value);
+}
+
+export function isDialogOpen() {
+  return !$("#dialog").hidden || !$("#sheet").hidden;
+}
+
+/** await confirmDialog({ title, text, ok, danger }) -> true / false */
+export function confirmDialog({ title, text = "", ok = t("ok"), cancel = t("cancel"), danger = false }) {
+  return openDialog([
+    el("h2", {}, title),
+    text ? el("p", { class: "dialog-text" }, text) : null,
+    el("div", { class: "dialog-buttons" },
+      el("button", { class: "btn", type: "button", onclick: () => closeDialog(false) }, cancel),
+      el("button", { class: `btn ${danger ? "danger-fill" : "primary"}`, type: "button", onclick: () => closeDialog(true) }, ok)),
+  ], (box) => box.querySelector(".btn.primary, .btn.danger-fill")?.focus());
+}
+
+/** await alertDialog({ title, text }) */
+export function alertDialog({ title, text = "", ok = t("ok"), extra = null }) {
+  return openDialog([
+    el("h2", {}, title),
+    text ? el("p", { class: "dialog-text" }, text) : null,
+    extra,
+    el("div", { class: "dialog-buttons" },
+      el("button", { class: "btn primary", type: "button", onclick: () => closeDialog(true) }, ok)),
+  ]);
+}
+
+/** await promptDialog({ title, label, value, type }) -> text, or null when cancelled */
+export function promptDialog({ title, text = "", label = "", value = "", type = "text", ok = t("save"), maxlength = 200 }) {
+  const input = el("input", { type, value, maxlength, autocomplete: type === "password" ? "new-password" : "off" });
+  const form = el("form", {
+    onsubmit: (e) => {
+      e.preventDefault();
+      closeDialog(input.value);
+    },
+  },
+  el("h2", {}, title),
+  text ? el("p", { class: "dialog-text" }, text) : null,
+  el("label", { class: "field" }, label ? el("span", {}, label) : null, input),
+  el("div", { class: "dialog-buttons" },
+    el("button", { class: "btn", type: "button", onclick: () => closeDialog(null) }, t("cancel")),
+    el("button", { class: "btn primary", type: "submit" }, ok)));
+  return openDialog([form], () => setTimeout(() => input.focus(), 50));
+}
+
+$("#dialog")?.addEventListener("click", (e) => {
+  if (e.target.id === "dialog") closeDialog(null);
+});
+
+// --- bottom sheet (menus) ---
+
+/** openSheet({ title, items: [{ icon, label, danger, onClick }] }) */
+export function openSheet({ title = "", items }) {
+  const backdrop = $("#sheet");
+  const sheet = backdrop.firstElementChild;
+  sheet.replaceChildren(...[
+    title ? el("div", { class: "sheet-title" }, title) : null,
+    ...items.filter(Boolean).map((item) =>
+      el("button", {
+        class: `sheet-item ${item.danger ? "danger" : ""}`,
+        type: "button",
+        role: "menuitem",
+        onclick: async () => {
+          await closeSheet();   // history settles first, so the action may change page
+          item.onClick();
+        },
+      }, item.icon ? icon(item.icon) : null, item.label)),
+  ].filter(Boolean));
+  backdrop.hidden = false;
+  trackOverlay(onSheetBack);
+}
+
+function onSheetBack() {
+  $("#sheet").hidden = true;
+}
+
+export async function closeSheet() {
+  if ($("#sheet").hidden) return;
+  $("#sheet").hidden = true;
+  await untrackOverlay(onSheetBack);
+}
+
+$("#sheet")?.addEventListener("click", (e) => {
+  if (e.target.id === "sheet") closeSheet();
+});
+
+// --- password "eye" buttons ---
+
+export function initPasswordEyes(root = document) {
+  $$(".eye", root).forEach((button) => {
+    button.addEventListener("click", () => {
+      const input = button.parentElement.querySelector("input");
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      setIcon(button, show ? "eye" : "eye-off");
+      button.setAttribute("aria-label", t(show ? "hidePassword" : "showPassword"));
+    });
+  });
+}
+
+// --- dates, times, sizes ---
+
+const sameDay = (a, b) => a.toDateString() === b.toDateString();
+export const sameCalendarDay = sameDay;
+
+function locale() {
+  return getLang() === "my" ? "my-MM" : "en-US";
+}
+
+export function formatTime(date) {
+  return new Intl.DateTimeFormat(locale(), { hour: "numeric", minute: "2-digit" }).format(date);
+}
+
+/** "Today", "Yesterday", or a date — separators between days in a chat. */
+export function formatDay(date) {
+  const now = new Date();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(date, now)) return t("today");
+  if (sameDay(date, yesterday)) return t("yesterday");
+  return new Intl.DateTimeFormat(locale(), {
+    day: "numeric", month: "long", year: date.getFullYear() === now.getFullYear() ? undefined : "numeric",
+  }).format(date);
+}
+
+/** Lists: time for today, "Yesterday", weekday this week, otherwise a short date. */
+export function formatListTime(date) {
+  const now = new Date();
+  if (sameDay(date, now)) return formatTime(date);
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(date, yesterday)) return t("yesterday");
+  if (now - date < 6 * 24 * 3600 * 1000) return new Intl.DateTimeFormat(locale(), { weekday: "short" }).format(date);
+  return new Intl.DateTimeFormat(locale(), { day: "numeric", month: "short" }).format(date);
+}
+
+/** 83 -> "1:23", 3723 -> "1:02:03" */
+export function formatDuration(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+}
+
+/** "last seen just now / 5 min ago / today at 10:30 / yesterday / 3 May" */
+export function lastSeenText(iso) {
+  if (!iso) return "";
+  const date = new Date(iso);
+  const minutes = Math.round((Date.now() - date) / 60000);
+  if (minutes < 2) return t("lastSeenJustNow");
+  if (minutes < 60) return t("lastSeenMinutes", { n: minutes });
+  if (sameDay(date, new Date())) return t("lastSeenToday", { time: formatTime(date) });
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (sameDay(date, yesterday)) return t("lastSeenYesterday", { time: formatTime(date) });
+  return t("lastSeenDate", { date: new Intl.DateTimeFormat(locale(), { day: "numeric", month: "short" }).format(date) });
+}
+
+export function formatBytes(bytes) {
+  if (!bytes) return "";
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// --- text ---
+
+/** Splits text into text nodes and clickable links (http/https only). */
+export function linkify(text) {
+  const parts = [];
+  const pattern = /https?:\/\/[^\s<]+[^\s<.,;:!?)"'\]]/g;
+  let last = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > last) parts.push(text.slice(last, match.index));
+    parts.push(el("a", { href: match[0], target: "_blank", rel: "noopener noreferrer" }, match[0]));
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+/** true for 1–3 emoji and nothing else (shown big, like a sticker) */
+export function isEmojiOnly(text) {
+  const trimmed = (text || "").trim();
+  if (!trimmed || trimmed.length > 24) return false;
+  const withoutEmoji = trimmed.replace(/\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Emoji_Component}|‍|️|\s/gu, "");
+  if (withoutEmoji.length) return false;
+  const count = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(trimmed)].filter((s) => s.segment.trim()).length;
+  return count >= 1 && count <= 3 && /\p{Extended_Pictographic}/u.test(trimmed);
+}
+
+// --- misc ---
+
+/** crypto.randomUUID needs https or localhost; this also works on a plain http test address. */
+export function uuid() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+export function debounce(fn, ms) {
+  let timer;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
+}
+
+export function setBusy(button, busy) {
+  if (!button) return;
+  button.disabled = busy;
+  if (busy) {
+    button.dataset.label = button.textContent;
+    button.textContent = t("pleaseWait");
+  } else if (button.dataset.i18n) {
+    button.textContent = t(button.dataset.i18n);
+  } else if (button.dataset.label) {
+    button.textContent = button.dataset.label;
+  }
+}
+
+/** Phone "share" sheet, or copy to the clipboard when sharing is not available. */
+export async function shareText(text, copiedMessage = t("copied")) {
+  if (navigator.share) {
+    try {
+      await navigator.share({ text });
+      return;
+    } catch (e) {
+      if (e?.name === "AbortError") return;
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(copiedMessage);
+  } catch {
+    toast(text, 6000);
+  }
+}

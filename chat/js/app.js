@@ -1,0 +1,260 @@
+// Starts the app: login state, background services, and which page is shown.
+//
+// Pages are chosen by the address (#/chats, #/chat/<id>, #/settings/account, ...), so the
+// phone's Back button, reloading, and links from notifications all work.
+import { sb, state, isConfigured, loadMe } from "./db.js";
+import { applyI18n, getLang, t } from "./i18n.js";
+import { $, $$, showScreen, toast, errorText } from "./ui.js";
+import * as auth from "./auth.js";
+import * as chats from "./chats.js";
+import * as contacts from "./contacts.js";
+import * as calllog from "./calllog.js";
+import * as chat from "./chat.js";
+import * as calls from "./calls.js";
+import * as profile from "./profile.js";
+import * as push from "./push.js";
+import { startRealtime, stopRealtime, onChange, onReconnect } from "./realtime.js";
+import { startPresence, stopPresence } from "./presence.js";
+import { cleanupExpiredMedia } from "./media.js";
+import { playMessageSound } from "./sounds.js";
+
+const TABS = ["chats", "calls", "contacts", "profile"];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+let navigatedInApp = false;
+let servicesRunning = false;
+
+function go(hash, { replace = false } = {}) {
+  if (location.hash === hash) route();
+  else if (replace) location.replace(hash);
+  else location.hash = hash;
+}
+
+function goBack() {
+  if (navigatedInApp) history.back();
+  else go("#/chats", { replace: true });   // opened straight on this page: nothing to go back to
+}
+
+function show(name) {
+  showScreen(name);
+  const isTab = TABS.includes(name);
+  $("#tabbar").hidden = !isTab;
+  $$("#tabbar a").forEach((a) => a.classList.toggle("active", a.dataset.tab === name));
+}
+
+function route() {
+  const [page = "chats", arg, arg2] = (location.hash || "#/chats").slice(2).split("/");
+
+  if (!state.session) {
+    chat.closeChat();
+    if (page !== "login" && page !== "signup") return go("#/login", { replace: true });
+    show(page);
+    if (page === "signup") auth.showSignup();
+    else auth.showLogin();
+    return;
+  }
+  if (!state.me?.username) {   // a Google account that has not picked a username yet
+    if (page !== "username") return go("#/username", { replace: true });
+    show("username");
+    auth.showUsernameScreen();
+    return;
+  }
+  if (page === "login" || page === "signup" || page === "username") return go("#/chats", { replace: true });
+
+  if (page !== "chat") chat.closeChat();
+  switch (page) {
+    case "chats":
+      show("chats");
+      chats.loadChats();
+      break;
+    case "calls":
+      show("calls");
+      calllog.showCalls();
+      break;
+    case "contacts":
+      show("contacts");
+      contacts.showContacts();
+      break;
+    case "profile":
+      show("profile");
+      profile.showProfile();
+      break;
+    case "new":
+      show("new");
+      contacts.showNewChat();
+      break;
+    case "chat":
+      if (!UUID.test(arg)) return go("#/chats", { replace: true });
+      show("chat");
+      chat.openChat(arg);
+      break;
+    case "user":
+      if (!UUID.test(arg)) return go("#/contacts", { replace: true });
+      show("user");
+      contacts.showUserPage(arg);
+      break;
+    case "settings":
+      show("settings");
+      profile.showSettingsPage(arg || "account");
+      break;
+    case "call":   // from a call notification: #/call/<id>[/answer|/decline]
+      go("#/chats", { replace: true });
+      if (UUID.test(arg)) calls.openFromLink(arg, arg2);
+      break;
+    default:
+      go("#/chats", { replace: true });
+  }
+}
+
+/** At start and whenever someone logs in or out. */
+async function setSession(session) {
+  const userId = session?.user?.id ?? null;
+  const previousId = state.session?.user?.id ?? null;
+  state.session = session;
+  if (userId && userId === previousId && state.me) return;   // same person (token refresh etc.)
+
+  stopServices();
+  state.me = null;
+  if (!session) {
+    route();
+    return;
+  }
+  try {
+    await loadMe();
+  } catch (error) {
+    toast(errorText(error), 6000);
+  }
+  if (!state.me) {
+    toast(t("errNoProfile"), 8000);
+    await sb.auth.signOut();
+    return;
+  }
+  startServices();
+  route();
+}
+
+/** The server writes notifications in the language the person uses in the app. */
+function syncLanguage() {
+  if (!state.me || state.me.lang === getLang()) return;
+  state.me.lang = getLang();
+  sb.from("profiles").update({ lang: getLang() }).eq("id", state.me.id).then(() => {});
+}
+
+function startServices() {
+  syncLanguage();
+  if (servicesRunning) return;
+  servicesRunning = true;
+  startRealtime();
+  startPresence();
+  calls.startCallService();
+  push.onLogin();
+  setTimeout(() => cleanupExpiredMedia().catch(() => {}), 10000);
+}
+
+function stopServices() {
+  if (!servicesRunning) return;
+  servicesRunning = false;
+  stopRealtime();
+  stopPresence();
+  calls.stopCallService();
+}
+
+function hideSplash() {
+  const splash = $("#splash");
+  if (!splash) return;
+  splash.classList.add("hide");
+  setTimeout(() => splash.remove(), 400);
+}
+
+/** After "Continue with Google": remove ?code=... from the address, report errors. */
+function tidyAuthRedirect() {
+  const params = new URLSearchParams(location.search);
+  const error = params.get("error_description") || params.get("error");
+  if (params.has("code") || error) {
+    history.replaceState(null, "", location.pathname + location.hash);
+    if (error) toast(t("errGeneric", { msg: error }), 8000);
+  }
+}
+
+async function boot() {
+  applyI18n();
+  const textSize = localStorage.getItem("textSize");
+  if (textSize) document.documentElement.dataset.textSize = textSize;
+  push.registerServiceWorker();
+
+  if (!isConfigured) {
+    show("setup");
+    hideSplash();
+    return;
+  }
+
+  auth.initAuth();
+  chats.initChats();
+  contacts.initContacts();
+  calllog.initCalls();
+  chat.initChat();
+  calls.initCalls();
+  profile.initProfile();
+
+  $$("[data-back]").forEach((button) => button.addEventListener("click", goBack));
+  window.addEventListener("hashchange", () => {
+    navigatedInApp = true;
+    route();
+  });
+
+  // Live updates from the database
+  onChange("messages", (payload) => {
+    const handledByOpenChat = chat.handleChange(payload);
+    chats.refreshChats();
+    const row = payload.new;
+    if (payload.eventType === "INSERT" && row?.sender_id !== state.me?.id && !handledByOpenChat &&
+        document.visibilityState === "visible" && row?.kind !== "call") {
+      playMessageSound();
+    }
+  });
+  onChange("calls", (payload) => {
+    calls.handleCallChange(payload);
+    calllog.refreshCalls();
+  });
+  onReconnect(() => {
+    chats.refreshChats();
+    chat.resync();
+    calls.resync();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && state.me) {
+      chats.refreshChats();
+      chat.resync();
+      calls.resync();
+    }
+  });
+  document.addEventListener("langchange", () => {
+    if (!state.me) return;
+    syncLanguage();
+    route();
+  });
+  document.addEventListener("profilechange", () => {
+    if (state.me) {
+      profile.showProfile();
+      chats.refreshChats();
+    }
+  });
+
+  const started = Date.now();
+  const { data } = await sb.auth.getSession();
+  tidyAuthRedirect();
+  await setSession(data.session);
+  setTimeout(hideSplash, Math.max(0, 600 - (Date.now() - started)));
+
+  sb.auth.onAuthStateChange((event, session) => {
+    // Supabase advises not to await other Supabase calls inside this callback: defer.
+    if (event === "SIGNED_IN" || event === "SIGNED_OUT") setTimeout(() => setSession(session), 0);
+    else state.session = session ?? state.session;
+  });
+}
+
+boot().catch((error) => {
+  console.error(error);
+  hideSplash();
+  toast(errorText(error), 8000);
+});
