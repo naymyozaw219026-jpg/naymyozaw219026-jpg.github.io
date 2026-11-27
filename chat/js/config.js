@@ -22,6 +22,8 @@ export const CONFIG = {
 
   APP_NAME: "Fita Social",
   APP_VERSION: "1.0.1",
+  // The download page (APK + install steps), linked from the login screen.
+  DOWNLOAD_URL: "https://naymyozaw219026-jpg.github.io/fita/",
   PAGE_SIZE: 50,            // messages loaded at a time
   MEDIA_KEEP_DAYS: 30,      // photos/videos are removed after this many days (free storage is 1 GB)
   MAX_VIDEO_MB: 50,         // Supabase free plan: 50 MB per file

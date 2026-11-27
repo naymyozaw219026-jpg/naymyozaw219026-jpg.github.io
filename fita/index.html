@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="my">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fita Social — Download</title>
+<meta name="description" content="Fita Social — မိသားစုနဲ့ စာပို့၊ ဖုန်းခေါ်၊ Video call ပြောဖို့ app">
+<meta name="theme-color" content="#5b45f6">
+<!-- Link preview in Viber / Telegram / Messenger -->
+<meta property="og:title" content="Fita Social — App ကို Download လုပ်ပါ">
+<meta property="og:description" content="Chat. Call. Connect. — မိသားစုနဲ့ စာပို့၊ ဖုန်းခေါ်၊ Video call">
+<meta property="og:image" content="https://naymyozaw219026-jpg.github.io/fita/icon.png">
+<meta property="og:url" content="https://naymyozaw219026-jpg.github.io/fita/">
+<meta property="og:type" content="website">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<!--
+  Download page for Fita Social: https://naymyozaw219026-jpg.github.io/fita/
+  - Android: download the APK (Fita-Social.apk, next to this page) with install steps
+  - iPhone: open the web app in Safari and "Add to Home Screen"
+  - Opened inside Viber / Telegram / Messenger etc.: tells people to open it in Chrome / Safari
+  - PC: QR code to scan with the phone
+  deploy.ps1 copies this folder to "fita/" and fills in the APK version and size (data-version / data-size on body).
+-->
+<style>
+  :root {
+    --brand: #5b45f6; --brand-soft: #efecff; --text: #17162b; --text-2: #6c6a83; --bg: #f7f6fc;
+    --surface: #ffffff; --border: #ece9f6; --warn-bg: #fff7e6; --warn-border: #ffd58a; --warn-text: #7a4b00;
+    --gradient: linear-gradient(135deg, #7b5cff 0%, #5b45f6 55%, #4338ca 100%);
+    --shadow: 0 2px 10px rgb(48 38 140 / 0.08); --shadow-lg: 0 10px 30px rgb(48 38 140 / 0.22);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --brand: #8b78ff; --brand-soft: #262246; --text: #f1f0fb; --text-2: #a7a5c0; --bg: #0f0e19;
+      --surface: #17162a; --border: #2a2844; --warn-bg: #2d2412; --warn-border: #6b5220; --warn-text: #ffd58a;
+      --shadow: 0 2px 10px rgb(0 0 0 / 0.4); --shadow-lg: 0 10px 30px rgb(0 0 0 / 0.5);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text); line-height: 1.6;
+    font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Myanmar", "Myanmar Text", "Pyidaungsu", sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  .wrap { max-width: 520px; margin: 0 auto; padding: 16px 16px 40px; }
+  .top { display: flex; justify-content: flex-end; }
+  .lang { display: inline-flex; background: var(--surface); border: 1px solid var(--border); border-radius: 999px; padding: 3px; }
+  .lang button { border: 0; background: none; color: var(--text-2); font: inherit; font-size: 0.85rem; padding: 4px 12px; border-radius: 999px; cursor: pointer; }
+  .lang button[aria-pressed="true"] { background: var(--brand); color: #fff; }
+
+  .hero { text-align: center; padding: 8px 0 18px; }
+  .hero img { width: 104px; height: 104px; border-radius: 26px; box-shadow: var(--shadow-lg); }
+  .hero h1 { margin: 14px 0 0; font-size: 2rem; line-height: 1.2; letter-spacing: -0.02em; }
+  .hero .tag { margin: 2px 0 0; font-weight: 600; color: var(--brand); }
+  .hero .sub { margin: 6px 0 0; color: var(--text-2); }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 18px; margin-top: 14px; box-shadow: var(--shadow); }
+  .card h2 { margin: 0 0 12px; font-size: 1.15rem; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .card h2 svg { width: 22px; height: 22px; fill: var(--brand); flex: none; }
+  .badge { font-size: 0.72rem; font-weight: 600; background: var(--brand-soft); color: var(--brand); border-radius: 999px; padding: 2px 10px; }
+  .others-title { margin: 26px 4px 0; font-size: 0.9rem; color: var(--text-2); font-weight: 600; }
+  .others .card { box-shadow: none; }
+
+  .btn {
+    display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%;
+    min-height: 56px; padding: 12px 18px; border-radius: 16px; border: 0; cursor: pointer;
+    font: inherit; font-size: 1.1rem; font-weight: 700; text-decoration: none; text-align: center;
+  }
+  .btn svg { width: 24px; height: 24px; fill: currentColor; flex: none; }
+  .btn.primary { background: var(--gradient); color: #fff; box-shadow: var(--shadow-lg); }
+  .btn.primary:active { transform: scale(0.98); }
+  .btn.secondary { background: var(--brand-soft); color: var(--brand); font-size: 1rem; min-height: 48px; }
+  .meta { text-align: center; color: var(--text-2); font-size: 0.85rem; margin: 8px 0 0; }
+
+  ol.steps { list-style: none; counter-reset: step; margin: 16px 0 0; padding: 0; }
+  ol.steps li { counter-increment: step; position: relative; padding: 0 0 12px 42px; }
+  ol.steps li::before {
+    content: counter(step); position: absolute; left: 0; top: 0; width: 30px; height: 30px; border-radius: 50%;
+    background: var(--brand-soft); color: var(--brand); font-weight: 700; display: grid; place-items: center; font-size: 0.95rem;
+  }
+  ol.steps li:last-child { padding-bottom: 0; }
+  .ico { display: inline-block; width: 1.15em; height: 1.15em; vertical-align: -0.2em; fill: var(--brand); }
+  .note { margin: 14px 0 0; padding: 10px 12px; background: var(--brand-soft); border-radius: 12px; font-size: 0.9rem; color: var(--text-2); }
+  details { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
+  summary { cursor: pointer; color: var(--brand); font-weight: 600; }
+  details p { margin: 8px 0 12px; color: var(--text-2); }
+
+  .warn { background: var(--warn-bg); border-color: var(--warn-border); }
+  .warn h2 { color: var(--warn-text); }
+  .warn p { margin: 0 0 12px; }
+  .warn .help { font-size: 0.9rem; color: var(--text-2); margin: 12px 0 0; }
+  .row { display: flex; gap: 8px; }
+  .row .btn { flex: 1; }
+  .copied { text-align: center; color: #16a34a; font-size: 0.9rem; margin: 8px 0 0; min-height: 1.4em; }
+
+  .qr { display: block; width: 200px; height: 200px; margin: 4px auto 12px; padding: 10px; background: #fff; border-radius: 16px; border: 1px solid var(--border); }
+  .center { text-align: center; color: var(--text-2); margin: 0 0 14px; }
+  footer { margin-top: 24px; text-align: center; color: var(--text-2); font-size: 0.9rem; }
+  footer p { margin: 6px 0; }
+  footer a { color: var(--brand); font-weight: 600; text-decoration: none; }
+  b { color: var(--text); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body data-version="1.0.1" data-size="4">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-android" viewBox="0 0 24 24"><path d="M17.6 9.48l1.84-3.18a.38.38 0 0 0-.66-.38l-1.86 3.22A11.4 11.4 0 0 0 12 8.13c-1.75 0-3.4.37-4.92 1.01L5.22 5.92a.38.38 0 0 0-.66.38L6.4 9.48A10.8 10.8 0 0 0 1 18h22a10.8 10.8 0 0 0-5.4-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/></symbol>
+  <symbol id="i-apple" viewBox="0 0 24 24"><path d="M16.37 12.6c-.02-2.2 1.8-3.26 1.88-3.31-1.03-1.5-2.62-1.7-3.18-1.73-1.35-.14-2.64.8-3.33.8-.69 0-1.74-.78-2.87-.76a4.24 4.24 0 0 0-3.58 2.18c-1.53 2.65-.39 6.57 1.1 8.72.73 1.05 1.6 2.23 2.73 2.19 1.1-.05 1.51-.71 2.84-.71s1.7.71 2.86.69c1.18-.02 1.93-1.07 2.65-2.12a9.4 9.4 0 0 0 1.2-2.47 3.83 3.83 0 0 1-2.3-3.48zM14.2 6.13c.6-.74 1.01-1.75.9-2.77-.87.04-1.93.58-2.55 1.31-.56.65-1.05 1.69-.92 2.69.97.07 1.96-.49 2.57-1.23z"/></symbol>
+  <symbol id="i-pc" viewBox="0 0 24 24"><path d="M20 18c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2H4c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2H0v2h24v-2h-4zM4 6h16v10H4V6z"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M19 19H5V5h7V3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M16 5l-1.42 1.42-1.59-1.59V16h-1.98V4.83L9.42 6.42 8 5l4-4 4 4zm4 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2h3v2H6v11h12V10h-3V8h3a2 2 0 0 1 2 2z"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></symbol>
+</svg>
+
+<main class="wrap">
+  <div class="top">
+    <div class="lang" role="group" aria-label="Language">
+      <button type="button" data-lang="my">မြန်မာ</button>
+      <button type="button" data-lang="en">English</button>
+    </div>
+  </div>
+
+  <header class="hero">
+    <img src="icon.png" alt="Fita Social" width="104" height="104">
+    <h1>Fita Social</h1>
+    <p class="tag">Chat. Call. Connect.</p>
+    <p class="sub" data-t="tagline"></p>
+  </header>
+
+  <!-- Shown when the page is open inside Viber / Telegram / Messenger / KakaoTalk ... -->
+  <section id="inapp" class="card warn" hidden>
+    <h2><svg><use href="#i-warn"/></svg><span data-t="inappTitle"></span></h2>
+    <p id="inapp-text"></p>
+    <a id="open-chrome" class="btn primary" href="#" hidden><svg><use href="#i-open"/></svg><span data-t="openChrome"></span></a>
+    <p class="help" id="inapp-help"></p>
+    <div class="row"><button id="copy-link" class="btn secondary" type="button"><svg><use href="#i-copy"/></svg><span data-t="copyLink"></span></button></div>
+    <p class="copied" id="copied" aria-live="polite"></p>
+  </section>
+
+  <div id="primary"></div>
+  <p class="others-title" id="others-title" data-t="otherPhones"></p>
+  <div id="others" class="others">
+    <section class="card" data-platform="android" id="android">
+      <h2><svg><use href="#i-android"/></svg><span data-t="androidTitle"></span><span class="badge" data-t="forThisPhone" hidden></span></h2>
+      <a id="apk-link" class="btn primary" href="Fita-Social.apk" download="Fita-Social.apk"><svg><use href="#i-download"/></svg><span data-t="downloadApk"></span></a>
+      <p class="meta" id="apk-meta"></p>
+      <ol class="steps">
+        <li data-t="a1"></li>
+        <li data-t="a2"></li>
+        <li data-t="a3"></li>
+        <li data-t="a4"></li>
+        <li data-t="a5"></li>
+      </ol>
+      <p class="note" data-t="androidSafe"></p>
+      <details>
+        <summary data-t="noApkTitle"></summary>
+        <p data-t="noApkText"></p>
+        <a class="btn secondary" href="../chat/"><svg><use href="#i-open"/></svg><span data-t="openAppChrome"></span></a>
+      </details>
+    </section>
+
+    <section class="card" data-platform="ios" id="ios">
+      <h2><svg><use href="#i-apple"/></svg><span data-t="iosTitle"></span><span class="badge" data-t="forThisPhone" hidden></span></h2>
+      <a class="btn primary" href="../chat/"><svg><use href="#i-open"/></svg><span data-t="openSafari"></span></a>
+      <ol class="steps">
+        <li data-t="i1"></li>
+        <li data-t="i2"></li>
+        <li data-t="i3"></li>
+        <li data-t="i4"></li>
+      </ol>
+      <p class="note" data-t="iosNote"></p>
+    </section>
+
+    <section class="card" data-platform="pc" id="pc">
+      <h2><svg><use href="#i-pc"/></svg><span data-t="pcTitle"></span><span class="badge" data-t="forThisPhone" hidden></span></h2>
+      <img class="qr" src="qr.svg" alt="QR code" width="200" height="200">
+      <p class="center" data-t="pcText"></p>
+      <a class="btn secondary" href="../chat/"><svg><use href="#i-open"/></svg><span data-t="usePc"></span></a>
+    </section>
+  </div>
+
+  <footer>
+    <p data-t="codeNote"></p>
+    <p><a href="../chat/" data-t="haveApp"></a></p>
+  </footer>
+</main>
+
+<script>
+(() => {
+  const SHARE = '<svg class="ico" aria-hidden="true"><use href="#i-share"/></svg>';
+  const TEXT = {
+    my: {
+      tagline: "မိသားစုနဲ့ စာပို့၊ ဖုန်းခေါ်၊ Video call ပြောဖို့ app",
+      forThisPhone: "ဒီဖုန်းအတွက်",
+      otherPhones: "တခြားဖုန်း အမျိုးအစား",
+      inappTitle: "ဒီနေရာကနေ install လုပ်လို့ မရပါ",
+      inappTextAndroid: "Viber / Telegram / Messenger ထဲက browser နဲ့ ပွင့်နေပါတယ်။ အောက်က ခလုတ်နဲ့ <b>Chrome</b> မှာ ဖွင့်ပါ။",
+      inappHelpAndroid: "မပွင့်ရင် — ညာဘက်အပေါ်ထောင့်က <b>⋮</b> ကိုနှိပ်ပြီး <b>Open in browser</b> (ဒါမှမဟုတ် <b>Chrome မှာ ဖွင့်</b>) ကို ရွေးပါ။ ဒါမှမဟုတ် link ကိုကူးပြီး Chrome မှာ paste လုပ်ပါ။",
+      inappTextIos: "Viber / Telegram / Messenger ထဲက browser နဲ့ ပွင့်နေပါတယ်။ <b>Safari</b> မှာ ဖွင့်မှ install လုပ်လို့ရပါမယ်။",
+      inappHelpIos: "ညာဘက်အပေါ် (ဒါမှမဟုတ် အောက်ခြေ) က <b>•••</b> ကိုနှိပ်ပြီး <b>Open in Safari</b> ကို ရွေးပါ။ မရရင် link ကိုကူးပြီး Safari မှာ paste လုပ်ပါ။",
+      openChrome: "Chrome နဲ့ ဖွင့်မယ်",
+      copyLink: "Link ကူးမယ်",
+      copied: "ကူးပြီးပါပြီ ✓ — Chrome / Safari မှာ paste လုပ်ပါ",
+      androidTitle: "Android ဖုန်း",
+      downloadApk: "App ကို Download လုပ်မယ်",
+      apkMeta: "Version {v} · {s} MB · APK ဖိုင်",
+      a1: "အပေါ်က ခလုတ်ကို နှိပ်ပါ။ <i>“This type of file can harm your device”</i> လို့ မေးရင် <b>Download anyway</b> ကို နှိပ်ပါ။",
+      a2: "Download ပြီးရင် <b>Open</b> ကို နှိပ်ပါ။ (မမြင်ရရင် <b>Files → Downloads</b> ထဲက <b>Fita-Social.apk</b> ကို နှိပ်ပါ)",
+      a3: "<i>“Install unknown apps”</i> ပေါ်ရင် <b>Settings</b> → <b>Allow from this source</b> ကို ဖွင့်ပြီး Back ပြန်နှိပ်ပါ။",
+      a4: "<b>Install</b> ကို နှိပ်ပါ။ Play Protect က သတိပေးရင် <b>More details</b> → <b>Install anyway</b> ကို နှိပ်ပါ။",
+      a5: "<b>Open</b> ကိုနှိပ်ပြီး အကောင့်ဖွင့်ပါ 🎉",
+      androidSafe: "Play Store ကနေ မဟုတ်လို့ Android က သတိပေးတာ ပုံမှန်ပါ။ ဒီ app ကို မိသားစုအတွက် သီးသန့် လုပ်ထားတာပါ။",
+      noApkTitle: "APK မသုံးချင်ရင်",
+      noApkText: "App ကို <b>Chrome</b> မှာ ဖွင့်ပြီး ညာဘက်အပေါ် <b>⋮</b> → <b>Install app</b> (ဒါမှမဟုတ် <b>Add to Home screen</b>) ကို နှိပ်ပါ။",
+      openAppChrome: "App ကို Chrome မှာ ဖွင့်မယ်",
+      iosTitle: "iPhone / iPad",
+      openSafari: "App ကို Safari မှာ ဖွင့်မယ်",
+      i1: "အပေါ်က ခလုတ်ကိုနှိပ်ပြီး app ကို <b>Safari</b> မှာ ဖွင့်ပါ။",
+      i2: "အောက်ခြေက <b>Share</b> ခလုတ် " + SHARE + " ကို နှိပ်ပါ။",
+      i3: "အောက်ကို ဆွဲပြီး <b>Add to Home Screen</b> ကို နှိပ်ပါ။",
+      i4: "ညာဘက်အပေါ်က <b>Add</b> ကို နှိပ်ပါ။ Home Screen မှာ Fita Social icon ပေါ်လာပါမယ် 🎉",
+      iosNote: "Notification ရဖို့ Home Screen က icon ကနေ ဖွင့်ပြီး သုံးပါ။",
+      pcTitle: "ကွန်ပျူတာ (PC)",
+      pcText: "ဖုန်းရဲ့ ကင်မရာနဲ့ ဒီ QR code ကို scan ဖတ်ပြီး ဖုန်းမှာ ဖွင့်ပါ။",
+      usePc: "PC မှာ သုံးမယ်",
+      codeNote: "အကောင့်ဖွင့်ဖို့ <b>Sign-up code</b> လိုပါတယ် — app link ပို့ပေးတဲ့သူဆီ မေးပါ။",
+      haveApp: "Install ပြီးသားလား? App ကို ဖွင့်မယ် →",
+    },
+    en: {
+      tagline: "An app to chat, call and video call with your family",
+      forThisPhone: "For this phone",
+      otherPhones: "Other kinds of phones",
+      inappTitle: "You can't install from here",
+      inappTextAndroid: "This page is open inside Viber / Telegram / Messenger. Open it in <b>Chrome</b> with the button below.",
+      inappHelpAndroid: "Didn't work? Tap <b>⋮</b> at the top right and choose <b>Open in browser</b> (or <b>Open in Chrome</b>). Or copy the link and paste it into Chrome.",
+      inappTextIos: "This page is open inside Viber / Telegram / Messenger. Open it in <b>Safari</b> to install the app.",
+      inappHelpIos: "Tap <b>•••</b> (top right or at the bottom) and choose <b>Open in Safari</b>. Or copy the link and paste it into Safari.",
+      openChrome: "Open in Chrome",
+      copyLink: "Copy link",
+      copied: "Copied ✓ — paste it into Chrome / Safari",
+      androidTitle: "Android phone",
+      downloadApk: "Download the app",
+      apkMeta: "Version {v} · {s} MB · APK file",
+      a1: "Tap the button above. If it asks <i>“This type of file can harm your device”</i>, tap <b>Download anyway</b>.",
+      a2: "When the download finishes, tap <b>Open</b>. (Or open <b>Files → Downloads</b> and tap <b>Fita-Social.apk</b>)",
+      a3: "If <i>“Install unknown apps”</i> appears, tap <b>Settings</b>, turn on <b>Allow from this source</b>, then go back.",
+      a4: "Tap <b>Install</b>. If Play Protect warns you, tap <b>More details</b> → <b>Install anyway</b>.",
+      a5: "Tap <b>Open</b> and create your account 🎉",
+      androidSafe: "Android warns because the app is not from the Play Store — that is normal. This app was made just for our family.",
+      noApkTitle: "Don't want the APK?",
+      noApkText: "Open the app in <b>Chrome</b>, tap <b>⋮</b> at the top right → <b>Install app</b> (or <b>Add to Home screen</b>).",
+      openAppChrome: "Open the app in Chrome",
+      iosTitle: "iPhone / iPad",
+      openSafari: "Open the app in Safari",
+      i1: "Tap the button above to open the app in <b>Safari</b>.",
+      i2: "Tap the <b>Share</b> button " + SHARE + " at the bottom.",
+      i3: "Scroll down and tap <b>Add to Home Screen</b>.",
+      i4: "Tap <b>Add</b> at the top right. The Fita Social icon appears on your Home Screen 🎉",
+      iosNote: "To get notifications, open the app from the Home Screen icon.",
+      pcTitle: "Computer (PC)",
+      pcText: "Scan this QR code with your phone's camera to open this page on your phone.",
+      usePc: "Use it on this PC",
+      codeNote: "You need a <b>sign-up code</b> to create an account — ask the person who sent you the link.",
+      haveApp: "Already installed? Open the app →",
+    },
+  };
+
+  const ua = navigator.userAgent;
+  const isIos = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isAndroid = !isIos && /Android/i.test(ua);
+  // In-app browsers (they cannot install apps or often download files)
+  const inApp = /FBAN|FBAV|FB_IAB|FBIOS|Instagram|Line\/|MicroMessenger|KAKAOTALK|Viber|Telegram|Snapchat|musical_ly|BytedanceWebview|; wv\)/i.test(ua)
+    || (isIos && !/Safari\//.test(ua));
+  const platform = isAndroid ? "android" : isIos ? "ios" : "pc";
+
+  let lang = localStorage.getItem("lang") === "en" ? "en" : "my";
+
+  function render() {
+    const T = TEXT[lang];
+    document.documentElement.lang = lang;
+    document.querySelectorAll("[data-t]").forEach((el) => { el.innerHTML = T[el.dataset.t]; });
+    document.querySelectorAll(".lang button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.lang === lang)));
+    const { version, size } = document.body.dataset;
+    const meta = document.getElementById("apk-meta");
+    meta.hidden = version.includes("{{");   // local preview before deploy fills these in
+    meta.textContent = T.apkMeta.replace("{v}", version).replace("{s}", size);
+    document.getElementById("inapp-text").innerHTML = isIos ? T.inappTextIos : T.inappTextAndroid;
+    document.getElementById("inapp-help").innerHTML = isIos ? T.inappHelpIos : T.inappHelpAndroid;
+    document.getElementById("copied").textContent = "";
+  }
+
+  // The card for this device goes first, with a badge; the others follow.
+  const mine = document.getElementById(platform);
+  document.getElementById("primary").append(mine);
+  mine.querySelector(".badge").hidden = false;
+  document.body.dataset.platform = platform;
+
+  if (inApp && (isAndroid || isIos)) {
+    document.getElementById("inapp").hidden = false;
+    if (isAndroid) {
+      const chrome = document.getElementById("open-chrome");
+      chrome.href = `intent://${location.host}${location.pathname}${location.search}#Intent;scheme=https;package=com.android.chrome;end`;
+      chrome.hidden = false;
+    }
+  }
+
+  document.getElementById("copy-link").addEventListener("click", async () => {
+    const url = location.origin + location.pathname;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      const area = Object.assign(document.createElement("textarea"), { value: url });
+      document.body.append(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
+    }
+    document.getElementById("copied").textContent = TEXT[lang].copied;
+  });
+
+  document.querySelectorAll(".lang button").forEach((b) => b.addEventListener("click", () => {
+    lang = b.dataset.lang;
+    localStorage.setItem("lang", lang);
+    render();
+  }));
+
+  render();
+})();
+</script>
+</body>
+</html>

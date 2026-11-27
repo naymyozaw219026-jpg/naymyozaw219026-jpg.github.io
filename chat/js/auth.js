@@ -4,6 +4,7 @@ import { CONFIG } from "./config.js";
 import { $, $$, errorText, initPasswordEyes, alertDialog, setBusy, toast } from "./ui.js";
 import { t } from "./i18n.js";
 import { uploadAvatar } from "./media.js";
+import { canInstall, installApp, isStandalone } from "./push.js";
 
 const USERNAME = /^[a-z0-9_]{3,20}$/;
 const PHONE = /^[0-9+() -]{0,20}$/;
@@ -30,6 +31,20 @@ export function initAuth() {
   $$(".google-area").forEach((area) => (area.hidden = !CONFIG.GOOGLE_LOGIN));
   $$("[data-show-privacy]").forEach((button) => button.addEventListener("click", showPrivacy));
   $$("[data-logout]").forEach((button) => button.addEventListener("click", () => sb.auth.signOut()));
+  initInstallLink();
+}
+
+/** "Get the app on your phone" on the login page: the browser's own install prompt when it has one
+ *  (or the iPhone steps), otherwise the download page (APK, help for Viber/Telegram browsers). */
+function initInstallLink() {
+  const link = $("#install-link");
+  link.href = CONFIG.DOWNLOAD_URL;
+  link.closest("p").hidden = isStandalone();   // already running as the installed app
+  link.addEventListener("click", (event) => {
+    if (!canInstall()) return;   // follow the link to the download page
+    event.preventDefault();
+    installApp();
+  });
 }
 
 async function refreshSignupCode() {
