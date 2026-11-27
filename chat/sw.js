@@ -1,6 +1,6 @@
 // Service worker: lets the app open without internet (shows the last version) and shows
 // notifications for new messages and calls when the app is closed.
-const CACHE = "fita-1.1.0";
+const CACHE = "fita-1.2.0";
 const SHELL = [
   "./",
   "index.html",
@@ -62,7 +62,7 @@ self.addEventListener("push", (event) => {
   try {
     data = event.data ? event.data.json() : {};
   } catch {
-    data = { title: "Fita Social", body: event.data ? event.data.text() : "" };
+    data = { title: "Fita chat", body: event.data ? event.data.text() : "" };
   }
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
@@ -71,7 +71,7 @@ self.addEventListener("push", (event) => {
     if (appOnScreen && data.type !== "test") return;
 
     const isCall = data.type === "call";
-    await self.registration.showNotification(data.title || "Fita Social", {
+    await self.registration.showNotification(data.title || "Fita chat", {
       body: data.body || "",
       icon: data.icon || "icons/icon-192.png",
       badge: "icons/badge-96.png",

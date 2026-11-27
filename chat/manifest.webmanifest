@@ -1,13 +1,13 @@
 {
-  "name": "Fita Social",
-  "short_name": "Fita Social",
+  "name": "Fita chat",
+  "short_name": "Fita chat",
   "description": "Chat. Call. Connect.",
   "id": "./",
   "start_url": "./#/chats",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#5b45f6",
-  "theme_color": "#5b45f6",
+  "background_color": "#2f7cf6",
+  "theme_color": "#2f7cf6",
   "lang": "my",
   "categories": ["social", "communication"],
   "icons": [

@@ -4,7 +4,7 @@
 // NEVER put the "secret" or "service_role" key here.
 // =====================================================================
 export const CONFIG = {
-  SUPABASE_URL: "https://atpdxvbczshhbmhhvenh.supabase.co",   // the "Fita Social" project
+  SUPABASE_URL: "https://atpdxvbczshhbmhhvenh.supabase.co",   // the Supabase project (created as "Fita chat")
   SUPABASE_KEY: "sb_publishable_iRxBm3q5ffF3BfMgQyRQcA_-6LjaoRr",   // publishable key (public by design)
 
   // Show "Continue with Google" — switch on only after README step 6 (Google setup).
@@ -20,8 +20,8 @@ export const CONFIG = {
   // Do not change this after people have signed up, or they can no longer log in.
   USERNAME_EMAIL_DOMAIN: "naymyozaw219026-jpg.github.io",
 
-  APP_NAME: "Fita Social",
-  APP_VERSION: "1.1.0",
+  APP_NAME: "Fita chat",
+  APP_VERSION: "1.2.0",
   // The download page (APK + install steps), linked from the login screen.
   DOWNLOAD_URL: "https://naymyozaw219026-jpg.github.io/fita/",
   // Full privacy policy (also given to Google Play), linked from the in-app privacy text.

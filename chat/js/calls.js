@@ -745,6 +745,7 @@ async function initSpeaker(a) {
   a.routes = await soundRoutes();
   if (active !== a || !a.routes) return;
   a.speakerOn = a.kind === "video" && !a.routes.headset;
+  updateButtons();   // show the right state at once (switching the microphone takes a moment)
   $("#btn-call-speaker").hidden = false;
   await applySpeaker(a);
   updateButtons();

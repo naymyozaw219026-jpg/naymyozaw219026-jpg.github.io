@@ -4,7 +4,7 @@
 
 const STRINGS = {
   my: {
-    appName: "Fita Social",
+    appName: "Fita chat",
     tagline: "Chat. Call. Connect.",
     setupTitle: "Supabase မချိတ်ရသေးပါ",
     setupText: "js/config.js ထဲမှာ SUPABASE_URL နဲ့ SUPABASE_KEY ကို ဖြည့်ပြီး page ကို ပြန်ဖွင့်ပါ (README.md အဆင့် ၄)။",
@@ -306,7 +306,7 @@ const STRINGS = {
   },
 
   en: {
-    appName: "Fita Social",
+    appName: "Fita chat",
     tagline: "Chat. Call. Connect.",
     setupTitle: "Supabase is not connected yet",
     setupText: "Fill in SUPABASE_URL and SUPABASE_KEY in js/config.js, then reload the page (README.md, step 4).",
