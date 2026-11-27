@@ -186,6 +186,9 @@ const STRINGS = {
     cameraOff: "Camera ပိတ်မယ်",
     cameraOn: "Camera ဖွင့်မယ်",
     flipCamera: "ရှေ့/နောက် camera ပြောင်းမယ်",
+    cameraUnavailable: "ဒီ call မှာ camera ဖွင့်လို့ မရပါ — နှစ်ယောက်လုံး app ကို ပိတ်ပြီး ပြန်ဖွင့်ကြည့်ပါ",
+    speakerOn: "Speaker ဖွင့်မယ် (အသံကျယ်)",
+    speakerOff: "Speaker ပိတ်မယ် (နားကပ်)",
     hangUp: "ဖုန်းချမယ်",
     close: "ပိတ်မယ်",
 
@@ -480,6 +483,9 @@ const STRINGS = {
     cameraOff: "Turn camera off",
     cameraOn: "Turn camera on",
     flipCamera: "Switch camera",
+    cameraUnavailable: "The camera can't be turned on in this call — both of you, close and reopen the app",
+    speakerOn: "Turn speaker on",
+    speakerOff: "Turn speaker off (earpiece)",
     hangUp: "Hang up",
     close: "Close",
 

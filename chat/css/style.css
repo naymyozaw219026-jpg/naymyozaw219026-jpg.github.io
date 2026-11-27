@@ -802,9 +802,25 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .call-screen.has-video .call-backdrop { display: none; }
 .call-top { position: absolute; top: 0; left: 0; right: 0; padding: calc(18px + env(safe-area-inset-top)) 20px 0; text-align: center; z-index: 2; }
 .call-timer { font-weight: 700; font-size: 1.05rem; text-shadow: 0 1px 4px rgb(0 0 0 / 0.5); font-variant-numeric: tabular-nums; }
+/* Switch front/back camera: top right, like Messenger (only while my camera is on) */
+.call-flip {
+  position: absolute;
+  top: calc(8px + env(safe-area-inset-top));
+  right: 14px;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: rgb(0 0 0 / 0.3);
+  backdrop-filter: blur(10px);
+}
+.call-flip .i { width: 22px; height: 22px; }
 .local-video {
   position: absolute;
-  top: calc(56px + env(safe-area-inset-top));
+  top: calc(64px + env(safe-area-inset-top));
   right: 16px;
   width: 112px;
   height: 160px;
@@ -830,8 +846,8 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
   bottom: 0;
   display: flex;
   justify-content: center;
-  gap: 22px;
-  padding: 20px 20px calc(36px + env(safe-area-inset-bottom));
+  gap: 18px;
+  padding: 20px 16px calc(36px + env(safe-area-inset-bottom));
   background: linear-gradient(transparent, rgb(0 0 0 / 0.45));
   z-index: 4;
 }
@@ -845,8 +861,10 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
   color: #fff;
 }
 .call-btn .i { width: 28px; height: 28px; }
-.call-btn.glass { background: rgb(255 255 255 / 0.2); backdrop-filter: blur(10px); }
-.call-btn.glass.off { background: #fff; color: #17162b; }
+/* Messenger style: dark round buttons; white = switched on (mic muted, speaker on) */
+.call-btn.glass { background: rgb(0 0 0 / 0.32); backdrop-filter: blur(10px); }
+.call-btn.glass.off, .call-btn.glass.active { background: #fff; color: #17162b; }
+.call-btn:disabled { opacity: 0.5; }
 .call-btn.end { background: var(--danger); box-shadow: 0 8px 20px rgb(239 68 68 / 0.45); }
 .call-btn.accept { background: var(--success); box-shadow: 0 8px 20px rgb(34 197 94 / 0.45); animation: wiggle 1.2s infinite; }
 @keyframes wiggle { 0%, 60%, 100% { transform: rotate(0); } 70% { transform: rotate(-12deg); } 80% { transform: rotate(12deg); } 90% { transform: rotate(-8deg); } }

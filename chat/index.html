@@ -384,11 +384,13 @@
     <!-- ===== Call screens ===== -->
 
     <div id="call-screen" class="call-screen" hidden>
-      <video id="remote-video" class="remote-video" autoplay playsinline></video>
+      <!-- The other person's sound always plays from <audio>; <video> only shows the picture. -->
+      <video id="remote-video" class="remote-video" autoplay playsinline muted></video>
       <audio id="remote-audio" autoplay></audio>
       <div class="call-backdrop" id="call-backdrop"></div>
       <div class="call-top">
         <span class="call-timer" id="call-timer"></span>
+        <button class="call-flip" type="button" id="btn-call-flip" data-i18n-aria="flipCamera" hidden><svg class="i"><use href="#i-flip"/></svg></button>
       </div>
       <video id="local-video" class="local-video" autoplay playsinline muted hidden></video>
       <div class="call-center" id="call-center">
@@ -396,11 +398,12 @@
         <h2 id="call-name"></h2>
         <p id="call-status"></p>
       </div>
+      <!-- Like Messenger: camera · mic · speaker · hang up (speaker only where the phone lets the web switch it) -->
       <div class="call-controls">
+        <button class="call-btn glass" type="button" id="btn-call-camera" data-i18n-aria="cameraOn"><svg class="i"><use href="#i-video-off"/></svg></button>
         <button class="call-btn glass" type="button" id="btn-call-mic" data-i18n-aria="mute"><svg class="i"><use href="#i-mic"/></svg></button>
-        <button class="call-btn glass" type="button" id="btn-call-flip" data-i18n-aria="flipCamera" hidden><svg class="i"><use href="#i-flip"/></svg></button>
+        <button class="call-btn glass" type="button" id="btn-call-speaker" data-i18n-aria="speakerOn" hidden><svg class="i"><use href="#i-speaker"/></svg></button>
         <button class="call-btn end" type="button" id="btn-call-end" data-i18n-aria="hangUp"><svg class="i"><use href="#i-call-end"/></svg></button>
-        <button class="call-btn glass" type="button" id="btn-call-camera" data-i18n-aria="camera"><svg class="i"><use href="#i-video"/></svg></button>
       </div>
     </div>
 

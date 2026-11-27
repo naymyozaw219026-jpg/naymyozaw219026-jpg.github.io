@@ -12,7 +12,13 @@ import { startRingtone, startRingback, stopRinging, playEndSound } from "./sound
 /**
  * The call in progress:
  * { call, role: "caller"|"callee", other, kind, local, remote, pc, channel, seen, pendingCandidates,
- *   remoteSet, chain, timer, ringTimeout, startedAt, facing, micOn, camOn, ended, wakeLock, restartTimer }
+ *   remoteSet, chain, timer, ringTimeout, startedAt, facing, micOn, camOn, ended, wakeLock, restartTimer,
+ *   remoteCam, videoWatch, audioSender, routes, speakerOn, busy }
+ *
+ * Every call (also a voice call) has a video "slot" from the start, so either person can turn the
+ * camera on at any time without reconnecting (voice call -> video call, like Messenger).
+ * Whether the other person's camera is on is seen from the video frames that arrive (remoteCam),
+ * so no extra message is needed.
  */
 let active = null;
 let incoming = null;    // { call, other, timeout }
@@ -24,6 +30,7 @@ export function initCalls() {
   $("#btn-call-mic").addEventListener("click", toggleMic);
   $("#btn-call-camera").addEventListener("click", toggleCamera);
   $("#btn-call-flip").addEventListener("click", flipCamera);
+  $("#btn-call-speaker").addEventListener("click", toggleSpeaker);
   $("#btn-accept").addEventListener("click", () => acceptIncoming());
   $("#btn-decline").addEventListener("click", () => declineIncoming());
   window.addEventListener("pagehide", endOnUnload);
@@ -152,6 +159,8 @@ async function acceptIncoming() {
   showCallScreen();
   setStatus(t("connecting"));
   const a = active;
+  await initSpeaker(a);
+  if (active !== a) return;
   await setupPeer(a);
   if (active !== a) return;
   await subscribeSignals(a);
@@ -227,6 +236,8 @@ export async function startCall(conversationId, kind) {
   notifyCall(call.id);
 
   const a = active;
+  await initSpeaker(a);
+  if (active !== a) return;
   await setupPeer(a);
   if (active !== a) return;
   await subscribeSignals(a);
@@ -253,8 +264,10 @@ function newCall(call, role, other, stream) {
   return {
     call, role, other, kind: call.kind, local: stream, remote: null, pc: null, channel: null,
     seen: new Set(), pendingCandidates: [], remoteSet: false, chain: Promise.resolve(),
-    timer: null, ringTimeout: null, startedAt: 0, facing: "user", micOn: true, camOn: call.kind === "video",
+    timer: null, ringTimeout: null, startedAt: 0, facing: "user", micOn: true,
+    camOn: stream.getVideoTracks().length > 0,
     ended: false, wakeLock: null, restartTimer: null, restarted: 0,
+    remoteCam: false, videoWatch: null, audioSender: null, routes: null, speakerOn: false, busy: false,
   };
 }
 
@@ -281,15 +294,58 @@ async function setupPeer(a) {
   if (active !== a) return;
   const pc = new RTCPeerConnection({ iceServers: servers });
   a.pc = pc;
-  a.local.getTracks().forEach((track) => pc.addTrack(track, a.local));
+  a.local.getTracks().forEach((track) => {
+    const sender = pc.addTrack(track, a.local);
+    if (track.kind === "audio") a.audioSender = sender;
+  });
+  // Voice call: keep an empty video slot so the camera can be turned on later.
+  // (The person called gets theirs when the offer arrives — see handleSignal.)
+  if (a.role === "caller" && !a.local.getVideoTracks().length) {
+    pc.addTransceiver("video", { direction: "sendrecv", streams: [a.local] });
+  }
   pc.onicecandidate = (event) => {
     if (event.candidate) sendSignal(a, "candidate", event.candidate.toJSON());
   };
   pc.ontrack = (event) => {
-    a.remote = event.streams[0] || new MediaStream([event.track]);
+    if (!a.remote) a.remote = new MediaStream();
+    if (!a.remote.getTracks().includes(event.track)) a.remote.addTrack(event.track);
     attachRemote(a);
   };
   pc.onconnectionstatechange = () => onConnectionState(a, pc.connectionState);
+  watchRemoteVideo(a);
+}
+
+/** The sender of the video slot (null before the connection is set up). */
+function videoSender(a) {
+  const slot = a.pc?.getTransceivers().find((tr) => tr.receiver.track?.kind === "video" && !tr.stopped);
+  return slot?.sender || null;
+}
+
+/** The other person's camera counts as on while their video frames keep arriving. */
+function watchRemoteVideo(a) {
+  let frames = 0;
+  let lastFrameAt = 0;
+  a.videoWatch = setInterval(async () => {
+    if (active !== a || !a.pc) return;
+    const receiver = a.pc.getReceivers().find((r) => r.track?.kind === "video");
+    let decoded = 0;
+    try {
+      (await receiver?.getStats())?.forEach((s) => {
+        if (s.type === "inbound-rtp") decoded = s.framesDecoded || 0;
+      });
+    } catch {
+      return;
+    }
+    if (decoded > frames) {
+      frames = decoded;
+      lastFrameAt = Date.now();
+    }
+    const on = Date.now() - lastFrameAt < 2000;
+    if (on !== a.remoteCam && active === a) {
+      a.remoteCam = on;
+      updateLayout(a);
+    }
+  }, 700);
 }
 
 function subscribeSignals(a) {
@@ -329,6 +385,7 @@ async function handleSignal(a, signal) {
     // first offer, or a new one after the network changed (ICE restart)
     await pc.setRemoteDescription(signal.payload);
     a.remoteSet = true;
+    await enableVideoSlot(a);
     await flushCandidates(a);
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
@@ -341,6 +398,20 @@ async function handleSignal(a, signal) {
   } else if (signal.type === "candidate") {
     if (a.remoteSet) await pc.addIceCandidate(signal.payload).catch(() => {});
     else a.pendingCandidates.push(signal.payload);
+  }
+}
+
+/** The person called: let our side of the video slot send too (voice call -> camera later). */
+async function enableVideoSlot(a) {
+  for (const slot of a.pc.getTransceivers()) {
+    if (slot.receiver.track?.kind !== "video" || slot.stopped) continue;
+    if (slot.direction === "recvonly") {
+      slot.direction = "sendrecv";
+      slot.sender.setStreams?.(a.local);
+    }
+    // camera turned on before the connection was ready
+    const camera = a.local.getVideoTracks()[0];
+    if (camera && !slot.sender.track) await slot.sender.replaceTrack(camera);
   }
 }
 
@@ -361,10 +432,10 @@ function onConnectionState(a, connectionState) {
       $("#call-timer").textContent = "0:00";
     }
     setStatus("");
-    if (a.kind === "video") $("#call-screen").classList.add("has-video");
+    updateLayout(a);
   } else if (connectionState === "disconnected") {
     setStatus(t("reconnecting"));
-    $("#call-screen").classList.remove("has-video");
+    updateLayout(a);
     clearTimeout(a.restartTimer);
     a.restartTimer = setTimeout(() => restartIce(a), 4000);
   } else if (connectionState === "failed") {
@@ -448,6 +519,7 @@ function finish(message) {
   stopRinging();
   playEndSound();
   clearInterval(a.timer);
+  clearInterval(a.videoWatch);
   clearTimeout(a.ringTimeout);
   clearTimeout(a.restartTimer);
   stopStream(a.local);
@@ -466,6 +538,7 @@ function finish(message) {
   $("#remote-audio").srcObject = null;
   $("#local-video").srcObject = null;
   $("#local-video").hidden = true;
+  $("#btn-call-flip").hidden = true;
   clearTimeout(hideTimer);
   hideTimer = setTimeout(() => {
     if (!active) screen.hidden = true;
@@ -509,28 +582,41 @@ function showCallScreen() {
   $("#call-timer").textContent = a.kind === "video" ? t("videoCall") : t("voiceCall");
   setBackdrop($("#call-backdrop"), a.other.url);
 
-  const video = a.kind === "video";
   const local = $("#local-video");
-  local.hidden = !video;
   local.classList.remove("back-camera");
-  local.srcObject = video ? a.local : null;
-  $("#btn-call-camera").hidden = !video;
-  $("#btn-call-flip").hidden = !video;
+  local.srcObject = a.camOn ? a.local : null;
+  $("#btn-call-speaker").hidden = true;   // shown by initSpeaker() where it works
   updateButtons();
+  updateLayout(a);
   screen.hidden = false;
   navigator.wakeLock?.request("screen").then((lock) => (a.wakeLock = lock)).catch(() => {});
 }
 
+/**
+ * Big picture = the other person's camera (when its frames arrive), otherwise their photo.
+ * Small picture top right = my camera, while it is on.
+ */
+function updateLayout(a) {
+  if (active !== a) return;
+  const connected = a.pc?.connectionState === "connected";
+  $("#call-screen").classList.toggle("has-video", connected && a.remoteCam);
+  $("#local-video").hidden = !a.camOn;
+  $("#btn-call-flip").hidden = !a.camOn;
+}
+
+/** Sound always plays from <audio>; the (muted) <video> only shows the picture. */
 function attachRemote(a) {
   if (active !== a || !a.remote) return;
-  if (a.kind === "video") {
-    const video = $("#remote-video");
-    video.srcObject = a.remote;
-    video.play?.().catch(() => {});
-  } else {
-    const audio = $("#remote-audio");
+  const audio = $("#remote-audio");
+  if (audio.srcObject !== a.remote) {
     audio.srcObject = a.remote;
     audio.play?.().catch(() => {});
+  }
+  const video = $("#remote-video");
+  video.muted = true;
+  if (video.srcObject !== a.remote) {
+    video.srcObject = a.remote;
+    video.play?.().catch(() => {});
   }
 }
 
@@ -546,9 +632,13 @@ function updateButtons() {
   setIcon(mic, a.micOn ? "mic" : "mic-off");
   mic.setAttribute("aria-label", t(a.micOn ? "mute" : "unmute"));
   const cam = $("#btn-call-camera");
-  cam.classList.toggle("off", !a.camOn);
   setIcon(cam, a.camOn ? "video" : "video-off");
   cam.setAttribute("aria-label", t(a.camOn ? "cameraOff" : "cameraOn"));
+  cam.disabled = a.busy;
+  const speaker = $("#btn-call-speaker");
+  speaker.classList.toggle("active", a.speakerOn);
+  speaker.setAttribute("aria-label", t(a.speakerOn ? "speakerOff" : "speakerOn"));
+  speaker.disabled = a.busy;
 }
 
 function toggleMic() {
@@ -559,54 +649,161 @@ function toggleMic() {
   updateButtons();
 }
 
-function toggleCamera() {
-  const a = active;
-  if (!a || a.kind !== "video") return;
-  a.camOn = !a.camOn;
-  a.local.getVideoTracks().forEach((track) => (track.enabled = a.camOn));
-  $("#local-video").hidden = !a.camOn;
+/** Runs one camera/speaker change at a time (each one opens a camera or microphone). */
+async function exclusive(a, job) {
+  if (!a || a.busy) return;
+  a.busy = true;
   updateButtons();
-}
-
-async function flipCamera() {
-  const a = active;
-  if (!a || a.kind !== "video" || !a.camOn) return;
-  const facing = a.facing === "user" ? "environment" : "user";
-  let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: facing } } });
-  } catch {
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing } });
-    } catch (error) {
-      return toast(mediaErrorText(error));
+    await job();
+  } finally {
+    a.busy = false;
+    if (active === a) {
+      updateButtons();
+      updateLayout(a);
     }
   }
+}
+
+function toggleCamera() {
+  const a = active;
+  exclusive(a, () => (a.camOn ? cameraOff(a) : cameraOn(a)));
+}
+
+/** Turn my camera on — also in a voice call, which makes it a video call. */
+async function cameraOn(a) {
+  const sender = videoSender(a);
+  if (a.pc && a.remoteSet && !sender) return toast(t("cameraUnavailable"), 6000);   // other side has an old app
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints(a.facing) });
+  } catch (error) {
+    return toast(mediaErrorText(error));
+  }
   if (active !== a) return stopStream(stream);
-  const newTrack = stream.getVideoTracks()[0];
-  const sender = a.pc?.getSenders().find((s) => s.track?.kind === "video");
-  await sender?.replaceTrack(newTrack);
+  const track = stream.getVideoTracks()[0];
+  a.local.addTrack(track);
+  await sender?.replaceTrack(track);
+  a.camOn = true;
+  const local = $("#local-video");
+  local.srcObject = a.local;
+  local.classList.toggle("back-camera", a.facing === "environment");
+  local.play?.().catch(() => {});
+}
+
+/** Turn my camera off completely (its light goes off); the other side then sees my photo. */
+async function cameraOff(a) {
+  a.camOn = false;
+  await videoSender(a)?.replaceTrack(null).catch(() => {});
   a.local.getVideoTracks().forEach((track) => {
     a.local.removeTrack(track);
     track.stop();
   });
-  a.local.addTrack(newTrack);
-  a.facing = facing;
-  const local = $("#local-video");
-  local.srcObject = a.local;
-  local.classList.toggle("back-camera", facing === "environment");
+  $("#local-video").srcObject = null;
+}
+
+function flipCamera() {
+  const a = active;
+  if (!a?.camOn) return;
+  exclusive(a, async () => {
+    const facing = a.facing === "user" ? "environment" : "user";
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { ...videoConstraints(facing), facingMode: { exact: facing } } });
+    } catch {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints(facing) });
+      } catch (error) {
+        return toast(mediaErrorText(error));
+      }
+    }
+    if (active !== a || !a.camOn) return stopStream(stream);
+    const newTrack = stream.getVideoTracks()[0];
+    await videoSender(a)?.replaceTrack(newTrack);
+    a.local.getVideoTracks().forEach((track) => {
+      a.local.removeTrack(track);
+      track.stop();
+    });
+    a.local.addTrack(newTrack);
+    a.facing = facing;
+    const local = $("#local-video");
+    local.srcObject = a.local;
+    local.classList.toggle("back-camera", facing === "environment");
+  });
+}
+
+// ---------------------------------------------------------------------
+// Speaker / earpiece
+// ---------------------------------------------------------------------
+// Chrome on Android has no "speaker" switch for websites, but it lists the phone's sound routes as
+// microphones ("Speakerphone", "Headset earpiece", and headsets when plugged in). Choosing one of
+// those microphones also moves the other person's voice there. iPhone and computers don't list
+// them, so the speaker button stays hidden there.
+
+/** Shows the speaker button where it works, and starts like a phone: voice = earpiece, video = speaker. */
+async function initSpeaker(a) {
+  a.routes = await soundRoutes();
+  if (active !== a || !a.routes) return;
+  a.speakerOn = a.kind === "video" && !a.routes.headset;
+  $("#btn-call-speaker").hidden = false;
+  await applySpeaker(a);
+  updateButtons();
+}
+
+async function soundRoutes() {
+  try {
+    const inputs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
+    const speaker = inputs.find((d) => /speakerphone/i.test(d.label));
+    const earpiece = inputs.find((d) => /earpiece/i.test(d.label));
+    if (!speaker || !earpiece) return null;
+    const headset = inputs.some((d) => d !== speaker && d !== earpiece && !["default", "communications"].includes(d.deviceId));
+    return { speaker: speaker.deviceId, earpiece: earpiece.deviceId, headset };
+  } catch {
+    return null;
+  }
+}
+
+function toggleSpeaker() {
+  const a = active;
+  if (!a?.routes) return;
+  exclusive(a, async () => {
+    a.speakerOn = !a.speakerOn;
+    await applySpeaker(a);
+  });
+}
+
+/** Switches to the chosen sound route by changing the microphone (see above). */
+async function applySpeaker(a) {
+  // With a headset plugged in, "speaker off" means the headset (Android's default route).
+  const target = a.speakerOn ? a.routes.speaker : a.routes.headset ? "default" : a.routes.earpiece;
+  const current = a.local.getAudioTracks()[0];
+  if (current?.getSettings?.().deviceId === target) return;
+  current?.stop();   // Android opens one microphone at a time
+  let stream = await navigator.mediaDevices.getUserMedia({ audio: { ...AUDIO, deviceId: { exact: target } } }).catch(() => null);
+  if (!stream) stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO }).catch(() => null);
+  const track = stream?.getAudioTracks()[0];
+  if (active !== a) return track?.stop();
+  if (current) a.local.removeTrack(current);
+  if (!track) return toast(t("errDeviceBusy"));
+  track.enabled = a.micOn;
+  a.local.addTrack(track);
+  await a.audioSender?.replaceTrack(track);
 }
 
 // ---------------------------------------------------------------------
 // Camera / microphone
 // ---------------------------------------------------------------------
 
+const AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+
+function videoConstraints(facing) {
+  return { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
+}
+
 function getMedia(kind) {
   return navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    video: kind === "video"
-      ? { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } }
-      : false,
+    audio: AUDIO,
+    video: kind === "video" ? videoConstraints("user") : false,
   });
 }
 
