@@ -1,7 +1,7 @@
 // Voice and video calls (WebRTC). The database keeps the call's state (calls) and passes the
 // connection details between the phones (call_signals); audio/video then flow phone-to-phone,
 // or through the TURN relay when a direct connection is impossible.
-import { sb, state, rpc } from "./db.js";
+import { sb, state, rpc, API_URL, apiUrl } from "./db.js";
 import { CONFIG } from "./config.js";
 import { $, avatar, personOf, toast, errorText, formatDuration, setIcon } from "./ui.js";
 import { t } from "./i18n.js";
@@ -570,7 +570,7 @@ function endOnUnload() {
   if (!active || !state.session) return;
   const send = (path, body) => {
     try {
-      fetch(`${CONFIG.SUPABASE_URL}${path}`, {
+      fetch(`${API_URL}${path}`, {
         method: "POST",
         keepalive: true,
         headers: {
@@ -594,6 +594,7 @@ function endOnUnload() {
 // ---------------------------------------------------------------------
 
 function setBackdrop(node, url) {
+  url = apiUrl(url);
   node.classList.toggle("blur-photo", Boolean(url));
   node.style.backgroundImage = url ? `url("${url.replace(/"/g, "%22")}")` : "";
 }

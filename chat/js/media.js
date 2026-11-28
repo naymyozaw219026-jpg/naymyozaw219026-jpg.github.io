@@ -1,6 +1,6 @@
 // Photos and videos: shrinking photos, video thumbnails, uploads with progress,
 // private links to files, the full-screen viewer, and removing files older than 30 days.
-import { sb, state } from "./db.js";
+import { sb, state, API_URL, directUrl } from "./db.js";
 import { CONFIG } from "./config.js";
 import { $, el, icon, formatDuration, trackOverlay, untrackOverlay, toast, errorText } from "./ui.js";
 import { t } from "./i18n.js";
@@ -117,7 +117,7 @@ export async function uploadFile(bucket, path, blob, contentType, { onProgress, 
   const { data } = await sb.auth.getSession();   // a fresh access token
   const token = data.session?.access_token;
   if (!token) throw new Error(t("errSession"));
-  const url = `${CONFIG.SUPABASE_URL}/storage/v1/object/${bucket}/${path.split("/").map(encodeURIComponent).join("/")}`;
+  const url = `${API_URL}/storage/v1/object/${bucket}/${path.split("/").map(encodeURIComponent).join("/")}`;
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -155,7 +155,7 @@ export async function uploadAvatar(userId, file) {
   const path = `${userId}/avatar-${Date.now()}.jpg`;
   await uploadFile("avatars", path, blob, "image/jpeg");
   removeOldAvatars(userId, path).catch(() => {});   // tidy-up only
-  return sb.storage.from("avatars").getPublicUrl(path).data.publicUrl;
+  return directUrl(sb.storage.from("avatars").getPublicUrl(path).data.publicUrl);   // saved for everybody: the direct address
 }
 
 export async function removeOldAvatars(userId, keepPath = "") {

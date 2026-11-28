@@ -2,7 +2,7 @@
 //
 // Pages are chosen by the address (#/chats, #/chat/<id>, #/settings/account, ...), so the
 // phone's Back button, reloading, and links from notifications all work.
-import { sb, state, isConfigured, loadMe } from "./db.js";
+import { sb, state, isConfigured, loadMe, checkRoute, routeKnown } from "./db.js";
 import { applyI18n, getLang, t } from "./i18n.js";
 import { $, $$, showScreen, toast, errorText, overlayOpen } from "./ui.js";
 import * as auth from "./auth.js";
@@ -194,6 +194,11 @@ async function boot() {
     hideSplash();
     return;
   }
+
+  // The way to Supabase (direct, or the bridge where supabase.co is blocked): the very first start
+  // waits for it; later starts check in the background (and switch over if needed).
+  if (routeKnown()) checkRoute();
+  else await checkRoute();
 
   auth.initAuth();
   chats.initChats();

@@ -1,5 +1,6 @@
 // Small helpers used by every screen: elements, icons, avatars, dialogs, menus, toasts, dates.
 import { getLang, t } from "./i18n.js";
+import { apiUrl } from "./db.js";
 
 export const $ = (selector, root = document) => root.querySelector(selector);
 export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -87,7 +88,7 @@ export function avatar(person, size = "", online = false) {
   });
   const initials = [...name.trim()][0]?.toUpperCase() || "?";
   if (person?.url) {
-    const img = el("img", { src: person.url, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
+    const img = el("img", { src: apiUrl(person.url), alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
     img.addEventListener("error", () => img.replaceWith(document.createTextNode(initials)));
     box.append(img);
   } else {

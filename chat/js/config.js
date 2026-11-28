@@ -21,7 +21,7 @@ export const CONFIG = {
   USERNAME_EMAIL_DOMAIN: "naymyozaw219026-jpg.github.io",
 
   APP_NAME: "Fita chat",
-  APP_VERSION: "1.2.6",
+  APP_VERSION: "1.2.7",
   // The download page (APK + install steps), linked from the login screen.
   DOWNLOAD_URL: "https://naymyozaw219026-jpg.github.io/fita/",
   // Full privacy policy (also given to Google Play), linked from the in-app privacy text.
@@ -30,6 +30,9 @@ export const CONFIG = {
   MEDIA_KEEP_DAYS: 30,      // photos/videos are removed after this many days (free storage is 1 GB)
   MAX_VIDEO_MB: 50,         // Supabase free plan: 50 MB per file
   IMAGE_MAX_SIDE: 1600,     // photos are resized to at most this many pixels before sending
-  RING_SECONDS: 45,
-  CONNECT_SECONDS: 30,      // answered but the phones can't reach each other: give up and say why         // how long a call rings before it counts as missed
+  RING_SECONDS: 45,         // how long a call rings before it counts as missed
+  CONNECT_SECONDS: 30,      // answered but the phones can't reach each other: give up and say why
+  // The bridge (Cloudflare Worker, proxy/worker.js) for phones that can't reach supabase.co
+  // (blocked by some Myanmar internet providers). Empty = no bridge.
+  BRIDGE_URL: "https://fita-api.naymyozaw219026.workers.dev",
 };
