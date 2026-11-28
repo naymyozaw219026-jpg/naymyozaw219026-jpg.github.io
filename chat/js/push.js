@@ -184,6 +184,11 @@ export function notifyCall(callId) {
   invokeQuietly({ type: "call", call_id: callId });
 }
 
+/** My call stopped before it was answered: the other phone stops ringing, shows "missed call". */
+export function notifyCallEnded(callId) {
+  invokeQuietly({ type: "call_end", call_id: callId });
+}
+
 export async function sendTestNotification() {
   const { data, error } = await sb.functions.invoke("send-push", { body: { type: "test" } });
   if (error) throw error;

@@ -58,13 +58,16 @@ export function playMessageSound() {
   vibrate(60);
 }
 
-/** Incoming call: repeats until stopRinging(). */
+/** Incoming call: repeats until stopRinging().
+ *  Loud on purpose (the user's choice, CALL-RING-PLAN.md): the same "ding-ding" as before, an octave
+ *  higher (small phone speakers play 1.3–1.8 kHz much louder than 660 Hz) and almost at full volume
+ *  (2 notes × 0.44 stays under 1.0, so it doesn't crackle). About 2.4× as loud as before. */
 export function startRingtone() {
   stopRinging();
   const ring = () => {
     if (soundsOn()) {
-      tone([660, 880], 0, 0.35, 0.12);
-      tone([660, 880], 0.45, 0.35, 0.12);
+      tone([1320, 1760], 0, 0.35, 0.44);
+      tone([1320, 1760], 0.45, 0.35, 0.44);
     }
     vibrate([400, 200, 400]);
   };
@@ -72,11 +75,11 @@ export function startRingtone() {
   loop = setInterval(ring, 2500);
 }
 
-/** Outgoing call: the "tuu... tuu..." while it rings on the other side. */
+/** Outgoing call: the "tuu... tuu..." while it rings on the other side (louder than before, 0.07). */
 export function startRingback() {
   stopRinging();
   const beep = () => {
-    if (soundsOn()) tone([425], 0, 1.0, 0.07);
+    if (soundsOn()) tone([425], 0, 1.0, 0.25);
   };
   beep();
   loop = setInterval(beep, 3000);

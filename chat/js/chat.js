@@ -6,7 +6,7 @@ import {
   debounce, openSheet, confirmDialog, isEmojiOnly, lastSeenText, formatDuration, shareText,
 } from "./ui.js";
 import { t } from "./i18n.js";
-import { getConversation, loadChats, refreshChats } from "./chats.js";
+import { getConversation, loadChats, refreshChats, deleteChat } from "./chats.js";
 import { isOnline, onPresence } from "./presence.js";
 import { compressImage, videoInfo, uploadFile, mediaContent, openViewer, saveMedia, removeMediaFiles } from "./media.js";
 import { startCall } from "./calls.js";
@@ -229,6 +229,12 @@ function chatMenu() {
       { icon: "person", label: t("viewContact"), onClick: () => (location.hash = `#/user/${conv.id}`) },
       { icon: "share", label: t("shareTheirUsername"), onClick: () => shareText(conv.other_username) },
       { icon: "block", label: conv.i_blocked ? t("unblock") : t("block"), danger: !conv.i_blocked, onClick: () => toggleBlock(conv) },
+      {
+        icon: "delete", label: t("deleteChat"), danger: true,
+        onClick: async () => {
+          if (await deleteChat(conv)) location.hash = "#/chats";   // leaving the chat page closes it
+        },
+      },
     ],
   });
 }
@@ -320,7 +326,12 @@ async function sendText() {
   sessionStorage.removeItem(`draft:${current.id}`);
   autoGrow();
   if (!isTouch) input().focus();
+  await sendBody(body);
+}
 
+/** Sends a text message: what was typed, or the 👋 of an empty chat. */
+async function sendBody(body) {
+  if (!body || !current?.conv) return;
   const message = {
     id: uuid(),
     conversation_id: current.id,
@@ -640,7 +651,9 @@ function render() {
   $("#load-older").hidden = !hasOlder;
   if (!messages.length) {
     const name = current.conv?.other_display_name ?? "";
-    list.replaceChildren(el("div", { class: "chat-empty" }, el("div", { class: "wave" }, "👋"), t("sayHello", { name })));
+    // like Messenger: tapping the waving hand sends it as the first message
+    const wave = el("button", { class: "wave", type: "button", "aria-label": t("sendWave"), title: t("sendWave"), onclick: () => sendBody("👋") }, "👋");
+    list.replaceChildren(el("div", { class: "chat-empty" }, wave, t("sayHello", { name })));
     return;
   }
   const items = [];

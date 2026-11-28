@@ -6,7 +6,7 @@ import { CONFIG } from "./config.js";
 import { $, avatar, personOf, toast, errorText, formatDuration, setIcon } from "./ui.js";
 import { t } from "./i18n.js";
 import { getConversation, loadChats } from "./chats.js";
-import { notifyCall } from "./push.js";
+import { notifyCall, notifyCallEnded } from "./push.js";
 import { startRingtone, startRingback, stopRinging, playEndSound } from "./sounds.js";
 
 /**
@@ -506,7 +506,12 @@ export function hangUp() {
 function endWith(reason) {
   const a = active;
   if (!a) return;
-  rpc("end_call", { p_call: a.call.id, reason }).catch(() => {});
+  // I stop my own call before it was answered: the other phone may be ringing from a
+  // notification (app closed) — tell it to stop and show "missed call" instead.
+  const stillRinging = a.role === "caller" && a.call.status === "ringing";
+  rpc("end_call", { p_call: a.call.id, reason }).catch(() => {}).then(() => {
+    if (stillRinging) notifyCallEnded(a.call.id);
+  });
   const text = reason === "timeout" ? t("callNoAnswer") : reason === "failed" ? t("callFailed") : t("callEnded");
   finish(text);
 }
@@ -548,20 +553,25 @@ function finish(message) {
 /** Closing the app during a call: tell the server (a normal request may not finish in time). */
 function endOnUnload() {
   if (!active || !state.session) return;
-  try {
-    fetch(`${CONFIG.SUPABASE_URL}/rest/v1/rpc/end_call`, {
-      method: "POST",
-      keepalive: true,
-      headers: {
-        "Content-Type": "application/json",
-        apikey: CONFIG.SUPABASE_KEY,
-        Authorization: `Bearer ${state.session.access_token}`,
-      },
-      body: JSON.stringify({ p_call: active.call.id, reason: "hangup" }),
-    });
-  } catch {
-    // nothing more we can do
-  }
+  const send = (path, body) => {
+    try {
+      fetch(`${CONFIG.SUPABASE_URL}${path}`, {
+        method: "POST",
+        keepalive: true,
+        headers: {
+          "Content-Type": "application/json",
+          apikey: CONFIG.SUPABASE_KEY,
+          Authorization: `Bearer ${state.session.access_token}`,
+        },
+        body: JSON.stringify(body),
+      });
+    } catch {
+      // nothing more we can do
+    }
+  };
+  send("/rest/v1/rpc/end_call", { p_call: active.call.id, reason: "hangup" });
+  // the other phone may be ringing from a notification: stop it
+  if (active.role === "caller" && active.call.status === "ringing") send("/functions/v1/send-push", { type: "call_end", call_id: active.call.id });
 }
 
 // ---------------------------------------------------------------------

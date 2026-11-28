@@ -1,6 +1,6 @@
 // Service worker: lets the app open without internet (shows the last version) and shows
 // notifications for new messages and calls when the app is closed.
-const CACHE = "fita-1.2.3";
+const CACHE = "fita-1.2.4";
 const SHELL = [
   "./",
   "index.html",
@@ -75,6 +75,14 @@ self.addEventListener("push", (event) => {
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     // The open, visible app shows messages and calls itself.
     const appOnScreen = windows.some((w) => w.visibilityState === "visible" && w.focused);
+
+    // The caller hung up before it was answered: stop the ringing (the Android app rings until
+    // its notification goes away), then leave a quiet "missed call" in its place.
+    if (data.type === "call_end" && data.close_tag) {
+      const ringing = await self.registration.getNotifications({ tag: data.close_tag });
+      ringing.forEach((notification) => notification.close());
+    }
+
     if (appOnScreen && data.type !== "test") return;
 
     const isCall = data.type === "call";

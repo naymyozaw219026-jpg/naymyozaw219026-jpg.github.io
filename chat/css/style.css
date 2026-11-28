@@ -499,8 +499,25 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 }
 .day { text-align: center; margin: 16px 0 8px; }
 .day span { display: inline-block; padding: 4px 12px; border-radius: 12px; background: var(--surface-2); color: var(--text-2); font-size: 0.75rem; font-weight: 600; }
+/* a long press on a chat opens its menu: no text selection or link preview */
+#chat-list a.row { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
 .chat-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; color: var(--text-2); padding: 56px 20px; }
-.chat-empty .wave { font-size: 3rem; }
+/* the waving hand is a button (tap = send 👋): a soft round pad, waving now and then */
+.chat-empty .wave {
+  width: 96px; height: 96px; border: 0; border-radius: 50%; padding: 0;
+  background: var(--surface-2); font-size: 3rem; line-height: 1; cursor: pointer;
+  animation: hand-wave 2.4s ease-in-out infinite; transform-origin: 70% 80%;
+  transition: background 0.15s;
+}
+.chat-empty .wave:hover { background: var(--brand-soft); }
+.chat-empty .wave:active { transform: scale(0.92); animation: none; }
+@keyframes hand-wave {
+  0%, 60%, 100% { transform: rotate(0); }
+  10%, 30% { transform: rotate(14deg); }
+  20%, 40% { transform: rotate(-8deg); }
+  50% { transform: rotate(10deg); }
+}
+@media (prefers-reduced-motion: reduce) { .chat-empty .wave { animation: none; } }
 
 .msg { display: flex; margin-top: 10px; }
 .msg.grouped { margin-top: 3px; }
