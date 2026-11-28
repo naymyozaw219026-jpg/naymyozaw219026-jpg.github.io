@@ -601,7 +601,17 @@ const STRINGS = {
   },
 };
 
-let lang = localStorage.getItem("lang") || "my";
+let lang = localStorage.getItem("lang") || firstLang();
+
+/** A new phone starts in English (it can be changed on the login page or in Settings).
+ *  A phone that was already signed in before English became the start language keeps the
+ *  Burmese it has been showing, so nobody's app suddenly changes language. */
+function firstLang() {
+  const signedInBefore = Object.keys(localStorage).some((key) => key.startsWith("sb-") && key.endsWith("-auth-token"));
+  const first = signedInBefore ? "my" : "en";
+  localStorage.setItem("lang", first);
+  return first;
+}
 
 export function getLang() {
   return lang;
