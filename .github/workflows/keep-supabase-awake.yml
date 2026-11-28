@@ -1,0 +1,16 @@
+# Fita chat: the free Supabase plan pauses a project after 7 days without any use. This asks it a
+# tiny question every day so the app never "sleeps" (also when the family is quiet for a while).
+# The key below is the publishable one, which is public by design (it is in chat/js/config.js too).
+name: Keep Supabase awake
+on:
+  schedule:
+    - cron: "17 3 * * *"   # every day at 03:17 UTC (12:17 in Korea)
+  workflow_dispatch:       # can also be started by hand on GitHub (Actions tab)
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask Supabase whether a sign-up code is needed (a harmless read)
+        run: |
+          curl -fsS -X POST "https://atpdxvbczshhbmhhvenh.supabase.co/rest/v1/rpc/signup_code_required"             -H "apikey: sb_publishable_iRxBm3q5ffF3BfMgQyRQcA_-6LjaoRr" -H "Content-Type: application/json" -d '{}'
+          echo
