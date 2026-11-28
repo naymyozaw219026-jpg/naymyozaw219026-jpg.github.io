@@ -2,7 +2,7 @@
 // Other files register with onChange("messages" | "calls", fn) and onReconnect(fn).
 import { sb } from "./db.js";
 
-const handlers = { messages: new Set(), calls: new Set() };
+const handlers = { messages: new Set(), calls: new Set(), message_reactions: new Set() };
 const reconnectHandlers = new Set();
 let channel = null;
 let hadConnection = false;
@@ -25,6 +25,8 @@ export function startRealtime() {
       handlers.messages.forEach((fn) => safely(fn, payload)))
     .on("postgres_changes", { event: "*", schema: "public", table: "calls" }, (payload) =>
       handlers.calls.forEach((fn) => safely(fn, payload)))
+    .on("postgres_changes", { event: "*", schema: "public", table: "message_reactions" }, (payload) =>
+      handlers.message_reactions.forEach((fn) => safely(fn, payload)))
     .subscribe((status) => {
       if (status !== "SUBSCRIBED") return;
       if (hadConnection) reconnectHandlers.forEach((fn) => safely(fn));

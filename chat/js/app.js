@@ -247,6 +247,7 @@ async function boot() {
       playMessageSound();
     }
   });
+  onChange("message_reactions", (payload) => chat.handleReaction(payload));
   onChange("calls", (payload) => {
     calls.handleCallChange(payload);
     calllog.refreshCalls();

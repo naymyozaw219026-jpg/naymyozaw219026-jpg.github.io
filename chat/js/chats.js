@@ -31,7 +31,14 @@ export function onChatsChange(fn) {
 /** The chats in my list: a chat I deleted stays out until something newer arrives. */
 const visible = () => conversations.filter((c) => !c.hidden);
 
+/** Grey placeholder rows while the chat list loads the first time. */
+function skeleton() {
+  return Array.from({ length: 6 }, () => el("li", { class: "skeleton-row", "aria-hidden": "true" },
+    el("span", { class: "sk-avatar" }), el("span", { class: "sk-lines" }, el("span"), el("span"))));
+}
+
 export function initChats() {
+  $("#chat-list").replaceChildren(...skeleton());
   $("#chats-search").addEventListener("input", render);
   onPresence(() => {
     if (!$("#screen-chats").hidden) render();
@@ -166,6 +173,7 @@ function preview(c) {
   switch (c.last_message_kind) {
     case "image": return [prefix, icon("image"), t("photo")];
     case "video": return [prefix, icon("video"), t("video")];
+    case "voice": return [prefix, icon("mic"), t("voiceMessage")];
     case "call": return [icon("phone"), t("call")];
     case "deleted": return [icon("block"), t("messageDeleted")];
     default: return [prefix + (c.last_message_preview || "")];

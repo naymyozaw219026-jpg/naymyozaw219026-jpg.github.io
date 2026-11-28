@@ -3,12 +3,12 @@ import { sb, state, rpc } from "./db.js";
 import { CONFIG } from "./config.js";
 import {
   $, el, icon, avatar, personOf, formatTime, formatDay, sameCalendarDay, linkify, uuid, toast, errorText, isNetworkError,
-  debounce, openSheet, confirmDialog, isEmojiOnly, lastSeenText, formatDuration, shareText,
+  debounce, openSheet, closeSheet, confirmDialog, isEmojiOnly, lastSeenText, formatDuration, shareText,
 } from "./ui.js";
 import { t } from "./i18n.js";
-import { getConversation, loadChats, refreshChats, deleteChat } from "./chats.js";
+import { getConversation, getConversations, loadChats, refreshChats, deleteChat } from "./chats.js";
 import { isOnline, onPresence } from "./presence.js";
-import { compressImage, videoInfo, uploadFile, mediaContent, openViewer, saveMedia, removeMediaFiles } from "./media.js";
+import { compressImage, videoInfo, uploadFile, mediaContent, openViewer, saveMedia, removeMediaFiles, signedUrl } from "./media.js";
 import { startCall } from "./calls.js";
 import { toggleBlock } from "./contacts.js";
 import { notifyMessage } from "./push.js";
@@ -29,6 +29,16 @@ let typingTimer = null;
 let lastTypingSent = 0;
 let peerTyping = false;
 
+let replyTo = null;              // the message being answered (shown above the text box)
+let editing = null;              // my text message being edited
+const reactions = new Map();     // message id -> Map(user id -> emoji)
+let voice = null;                // a voice message being recorded
+let playingVoice = null;         // the voice message playing now (only one at a time)
+const REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+const EDIT_MINUTES = 15;
+// voice recordings: AAC (.m4a) where the phone can, it plays on iPhones and Android alike
+const VOICE_TYPES = ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+
 const isTouch = matchMedia("(pointer: coarse)").matches;
 const scroller = () => $("#messages");
 const input = () => $("#message-input");
@@ -48,7 +58,18 @@ export function initChat() {
   input().addEventListener("input", () => {
     autoGrow();
     sendTyping();
+    updateComposerButtons();
   });
+  $("#cc-close").addEventListener("click", clearComposeContext);
+  if (VOICE_TYPES.some((type) => window.MediaRecorder?.isTypeSupported?.(type))) {
+    $("#btn-voice").addEventListener("click", startVoice);
+  } else {
+    $("#composer").classList.add("no-voice");   // this browser can't record: the send button stays
+  }
+  $("#voice-cancel").addEventListener("click", () => stopVoice(false));
+  $("#voice-send").addEventListener("click", () => stopVoice(true));
+  $("#chat-search-input").addEventListener("input", debounce(runSearch, 300));
+  $("#chat-search-close").addEventListener("click", closeSearch);
   input().addEventListener("focus", () => ($("#emoji-panel").hidden = true));
   input().addEventListener("paste", (event) => {
     const files = [...(event.clipboardData?.files || [])];
@@ -107,6 +128,20 @@ export function initChat() {
       pressTimer = null;
     });
   }
+  // a swipe to the right on a message answers it (like Messenger / Viber)
+  let swipe = null;
+  list.addEventListener("pointerdown", (event) => {
+    const node = event.target.closest(".msg");
+    swipe = node && event.pointerType !== "mouse" ? { id: node.dataset.id, x: event.clientX, y: event.clientY } : null;
+  });
+  list.addEventListener("pointerup", (event) => {
+    if (!swipe) return;
+    const dx = event.clientX - swipe.x;
+    const dy = Math.abs(event.clientY - swipe.y);
+    const message = messages.find((m) => m.id === swipe.id);
+    swipe = null;
+    if (dx > 70 && dy < 40 && canReply(message)) startReply(message);
+  });
 
   onPresence(() => current?.conv && renderHeader());
   document.addEventListener("blockchange", async (event) => {
@@ -146,6 +181,11 @@ export async function openChat(id) {
   $("#chat-avatar").replaceChildren();
   input().value = sessionStorage.getItem(`draft:${id}`) || "";
   autoGrow();
+  replyTo = null;
+  editing = null;
+  reactions.clear();
+  $("#compose-context").hidden = true;
+  updateComposerButtons();
 
   let conv = getConversation(id);
   if (!conv) {
@@ -178,9 +218,12 @@ export async function openChat(id) {
   render();
   scrollToBottom(false);
   markRead();
+  loadReactions(data.map((m) => m.id));
 }
 
 export function closeChat() {
+  if (voice) stopVoice(false);
+  closeSearch();
   if (current) {
     const draft = input().value;
     if (draft.trim()) sessionStorage.setItem(`draft:${current.id}`, draft);
@@ -226,6 +269,7 @@ function chatMenu() {
   openSheet({
     title: conv.other_display_name,
     items: [
+      { icon: "search", label: t("searchInChat"), onClick: openSearch },
       { icon: "person", label: t("viewContact"), onClick: () => (location.hash = `#/user/${conv.id}`) },
       { icon: "share", label: t("shareTheirUsername"), onClick: () => shareText(conv.other_username) },
       { icon: "block", label: conv.i_blocked ? t("unblock") : t("block"), danger: !conv.i_blocked, onClick: () => toggleBlock(conv) },
@@ -313,6 +357,7 @@ export async function resync() {
   render();
   if (wasNearBottom) scrollToBottom(false);
   markRead();
+  loadReactions(data.map((m) => m.id));
 }
 
 // ---------------------------------------------------------------------
@@ -322,7 +367,9 @@ export async function resync() {
 async function sendText() {
   const body = input().value.trim();
   if (!body || !current?.conv) return;
+  if (editing) return saveEdit(body);
   input().value = "";
+  updateComposerButtons();
   sessionStorage.removeItem(`draft:${current.id}`);
   autoGrow();
   if (!isTouch) input().focus();
@@ -343,7 +390,10 @@ async function sendBody(body) {
     read_at: null,
     pending: true,
     failed: false,
+    reply_to: replyTo?.id || null,
   };
+  replyTo = null;
+  $("#compose-context").hidden = true;
   message.retry = () => deliverText(message);
   merge([message]);
   render();
@@ -364,7 +414,7 @@ async function deliverText(message) {
   render();
   const { data, error } = await sb
     .from("messages")
-    .insert({ id: message.id, conversation_id: message.conversation_id, kind: "text", body: message.body })
+    .insert({ id: message.id, conversation_id: message.conversation_id, kind: "text", body: message.body, reply_to: message.reply_to || null })
     .select()
     .single();
   if (error && error.code === "23505") {
@@ -535,6 +585,14 @@ function openMessageMenu(id) {
   const mine = message.sender_id === state.me.id;
   const deleted = message.meta?.deleted;
   const items = [];
+  const settled = !message.pending && !message.failed && !message.local;
+  if (canReply(message)) items.push({ icon: "reply", label: t("reply"), onClick: () => startReply(message) });
+  if (mine && message.kind === "text" && !deleted && settled && Date.now() - Date.parse(message.created_at) < EDIT_MINUTES * 60000) {
+    items.push({ icon: "compose", label: t("edit"), onClick: () => startEdit(message) });
+  }
+  if (!deleted && settled && message.kind !== "call" && !message.meta?.expired && (message.kind === "text" || message.media_path)) {
+    items.push({ icon: "forward", label: t("forward"), onClick: () => openForward(message) });
+  }
   if (message.kind === "text" && !deleted) {
     items.push({
       icon: "copy",
@@ -557,7 +615,8 @@ function openMessageMenu(id) {
   if (mine && !deleted && message.kind !== "call" && !message.pending && !message.failed) {
     items.push({ icon: "delete", label: t("deleteForEveryone"), danger: true, onClick: () => deleteMessage(message) });
   }
-  if (items.length) openSheet({ items });
+  const top = !deleted && settled && message.kind !== "call" ? reactionPicker(message) : null;
+  if (items.length || top) openSheet({ items, top });
 }
 
 async function deleteMessage(message) {
@@ -627,6 +686,7 @@ async function loadOlder() {
   merge(data);
   render();
   box.scrollTop = box.scrollHeight - fromBottom;   // keep the same messages in view
+  loadReactions(data.map((m) => m.id));
 }
 
 function onScroll() {
@@ -659,8 +719,10 @@ function merge(rows) {
 }
 
 function signature(m) {
+  const quoted = m.reply_to ? messages.find((x) => x.id === m.reply_to) : null;
   return [m.kind, m.meta?.deleted ? "d" : "", m.meta?.expired ? "e" : "", m.local ? `l${m.local.url || ""}` : m.media_path || "",
-    m.meta?.status || "", m.body || ""].join("|");
+    m.meta?.status || "", m.body || "", m.edited_at || "", m.reply_to ? `q${quoted ? snippet(quoted) : "-"}` : "",
+    reactionKey(m.id)].join("|");
 }
 
 function render() {
@@ -709,8 +771,20 @@ function buildMessage(message) {
   const bubble = el("div", { class: `bubble ${isMedia ? "media" : ""}` });
   const node = el("div", { class: `msg ${mine ? "mine" : "theirs"} ${jumbo ? "jumbo" : ""}`, dataset: { id: message.id } }, bubble);
 
+  if (message.reply_to && !deleted) {
+    const original = messages.find((m) => m.id === message.reply_to);
+    bubble.append(el("button", {
+      class: "quote", type: "button",
+      onclick: (event) => {
+        event.stopPropagation();
+        jumpTo(message.reply_to);
+      },
+    }, el("b", {}, original ? senderName(original) : t("originalMessage")), original ? el("span", {}, snippet(original)) : null));
+  }
   if (deleted) {
     bubble.append(el("span", { class: "deleted-text" }, icon("block"), t(mine ? "youDeleted" : "messageDeleted")));
+  } else if (message.kind === "voice") {
+    bubble.append(voicePlayer(message));
   } else if (message.kind === "text") {
     bubble.append(el("div", { class: "text" }, linkify(message.body || "")));
   } else if (isMedia) {
@@ -720,7 +794,21 @@ function buildMessage(message) {
     bubble.append(callRecord(message, mine));
   }
 
-  bubble.append(el("span", { class: "meta" }, el("time", {}), mine && message.kind !== "call" ? el("span", { class: "status" }) : null));
+  bubble.append(el("span", { class: "meta" },
+    message.edited_at && !deleted ? el("span", { class: "edited" }, t("edited")) : null,
+    el("time", {}), mine && message.kind !== "call" ? el("span", { class: "status" }) : null));
+  const r = reactions.get(message.id);
+  if (r?.size && !deleted) {
+    const counts = new Map();
+    for (const emoji of r.values()) counts.set(emoji, (counts.get(emoji) || 0) + 1);
+    node.append(el("button", {
+      class: `reactions ${r.has(state.me.id) ? "mine" : ""}`, type: "button", "aria-label": [...counts.keys()].join(" "),
+      onclick: (event) => {
+        event.stopPropagation();
+        openMessageMenu(message.id);
+      },
+    }, ...[...counts].map(([emoji, n]) => el("span", {}, emoji, n > 1 ? el("small", {}, String(n)) : null))));
+  }
   if (mine) {
     node.addEventListener("click", (event) => {
       const m = messages.find((x) => x.id === message.id);
@@ -782,6 +870,388 @@ function updateMessage(node, message) {
   status.replaceChildren(icon(STATUS_ICON[s]));
   status.title = t(STATUS_TEXT[s]);
   node.classList.toggle("failed", s === "failed");
+}
+
+// ---------------------------------------------------------------------
+// Reply and edit (the bar above the text box)
+// ---------------------------------------------------------------------
+
+function canReply(message) {
+  return Boolean(message) && !message.pending && !message.failed && !message.local && !message.meta?.deleted && message.kind !== "call";
+}
+
+function senderName(message) {
+  return message.sender_id === state.me.id ? t("you") : current?.conv?.other_display_name || "";
+}
+
+/** A short line about a message: its text, or "📷 Photo", "🎤 Voice message" … */
+function snippet(message) {
+  if (!message) return t("originalMessage");
+  if (message.meta?.deleted) return t("messageDeleted");
+  switch (message.kind) {
+    case "image": return `📷 ${t("photo")}`;
+    case "video": return `🎬 ${t("video")}`;
+    case "voice": return `🎤 ${t("voiceMessage")}`;
+    case "call": return t("call");
+    default: return (message.body || "").slice(0, 100);
+  }
+}
+
+function showComposeContext(title, text, mode) {
+  $("#cc-title").textContent = title;
+  $("#cc-snippet").textContent = text;
+  $("#compose-context").dataset.mode = mode;
+  $("#compose-context").hidden = false;
+}
+
+function clearComposeContext() {
+  if (editing) {
+    input().value = "";
+    autoGrow();
+  }
+  replyTo = null;
+  editing = null;
+  $("#compose-context").hidden = true;
+  updateComposerButtons();
+}
+
+function startReply(message) {
+  editing = null;
+  replyTo = message;
+  showComposeContext(t("replyingTo", { name: senderName(message) }), snippet(message), "reply");
+  input().focus();
+}
+
+function startEdit(message) {
+  replyTo = null;
+  editing = message;
+  showComposeContext(t("editingMessage"), snippet(message), "edit");
+  input().value = message.body || "";
+  autoGrow();
+  updateComposerButtons();
+  input().focus();
+}
+
+async function saveEdit(body) {
+  const message = editing;
+  clearComposeContext();
+  if (body === message.body) return;
+  try {
+    const row = await rpc("edit_message", { p_message: message.id, p_body: body });
+    if (row) merge([row]);
+    render();
+    refreshChats();
+  } catch (error) {
+    toast(/too late/i.test(error.message || "") ? t("editTooLate") : errorText(error));
+  }
+}
+
+/** The send button while typing, the mic button when the box is empty (like Messenger). */
+function updateComposerButtons() {
+  $("#composer").classList.toggle("has-text", input().value.trim() !== "" || Boolean(editing));
+}
+
+// ---------------------------------------------------------------------
+// Reactions (👍 ❤️ 😂 😮 😢 🙏 — one per person per message)
+// ---------------------------------------------------------------------
+
+function reactionKey(id) {
+  const r = reactions.get(id);
+  return r ? [...r].map(([user, emoji]) => user.slice(0, 4) + emoji).sort().join(",") : "";
+}
+
+function setReaction(messageId, userId, emoji) {
+  if (!reactions.has(messageId)) reactions.set(messageId, new Map());
+  const map = reactions.get(messageId);
+  if (emoji) map.set(userId, emoji);
+  else map.delete(userId);
+  if (!map.size) reactions.delete(messageId);
+}
+
+async function loadReactions(ids) {
+  const list = ids.filter(Boolean);
+  if (!list.length || !current) return;
+  const { data, error } = await sb.from("message_reactions").select("message_id, user_id, emoji").in("message_id", list);
+  if (error || !Array.isArray(data)) return;
+  for (const id of list) reactions.delete(id);
+  for (const row of data) setReaction(row.message_id, row.user_id, row.emoji);
+  render();
+}
+
+/** Someone reacted (or changed / removed a reaction) — live. */
+export function handleReaction(payload) {
+  const row = payload.eventType === "DELETE" ? payload.old : payload.new;
+  if (!row?.message_id || !messages.some((m) => m.id === row.message_id)) return;
+  setReaction(row.message_id, row.user_id, payload.eventType === "DELETE" ? null : row.emoji);
+  render();
+}
+
+function reactionPicker(message) {
+  const mineNow = reactions.get(message.id)?.get(state.me.id);
+  return el("div", { class: "reaction-picker" }, ...REACTIONS.map((emoji) => el("button", {
+    type: "button", class: emoji === mineNow ? "on" : "", "aria-label": emoji,
+    onclick: async () => {
+      await closeSheet();
+      toggleReaction(message, emoji);
+    },
+  }, emoji)));
+}
+
+async function toggleReaction(message, emoji) {
+  const before = reactions.get(message.id)?.get(state.me.id) || null;
+  const next = before === emoji ? null : emoji;
+  setReaction(message.id, state.me.id, next);
+  render();
+  const { error } = next
+    ? await sb.from("message_reactions").upsert({ message_id: message.id, user_id: state.me.id, emoji: next })
+    : await sb.from("message_reactions").delete().eq("message_id", message.id).eq("user_id", state.me.id);
+  if (error) {
+    setReaction(message.id, state.me.id, before);
+    render();
+    toast(errorText(error));
+  }
+}
+
+// ---------------------------------------------------------------------
+// Voice messages
+// ---------------------------------------------------------------------
+
+async function startVoice() {
+  if (voice || !current?.conv) return;
+  const mime = VOICE_TYPES.find((type) => window.MediaRecorder?.isTypeSupported?.(type));
+  if (!mime) return toast(t("voiceUnsupported"));
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch {
+    return toast(t("micDenied"), 5000);
+  }
+  if (!current?.conv) return stream.getTracks().forEach((track) => track.stop());
+  const recorder = new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 32000 });
+  const chunks = [];
+  recorder.ondataavailable = (event) => event.data?.size && chunks.push(event.data);
+  voice = { recorder, stream, chunks, mime, started: Date.now(), timer: null, send: false };
+  recorder.onstop = finishVoice;
+  recorder.start(250);
+  $("#composer").hidden = true;
+  $("#voice-bar").hidden = false;
+  $("#voice-time").textContent = "0:00";
+  voice.timer = setInterval(() => {
+    if (!voice) return;
+    const seconds = (Date.now() - voice.started) / 1000;
+    $("#voice-time").textContent = formatDuration(seconds);
+    if (seconds >= 300) stopVoice(true);   // at most 5 minutes
+  }, 250);
+}
+
+function stopVoice(send) {
+  if (!voice) return;
+  voice.send = send;
+  clearInterval(voice.timer);
+  try {
+    if (voice.recorder.state !== "inactive") voice.recorder.stop();
+    else finishVoice();
+  } catch {
+    finishVoice();
+  }
+}
+
+function finishVoice() {
+  const recording = voice;
+  voice = null;
+  if (!recording) return;
+  recording.stream.getTracks().forEach((track) => track.stop());
+  $("#voice-bar").hidden = true;
+  $("#composer").hidden = Boolean(current?.conv?.i_blocked);
+  const duration = Math.round((Date.now() - recording.started) / 1000);
+  if (!recording.send || duration < 1 || !recording.chunks.length) return;
+  const type = recording.mime.split(";")[0];
+  sendVoice(new Blob(recording.chunks, { type }), duration, type);
+}
+
+async function sendVoice(blob, duration, mime) {
+  if (!current?.conv) return;
+  const conversationId = current.id;
+  const id = uuid();
+  const ext = mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm";
+  const path = `${conversationId}/${id}.${ext}`;
+  const meta = { duration, mime, size: blob.size };
+  const message = {
+    id, conversation_id: conversationId, sender_id: state.me.id, kind: "voice", body: null, media_path: null, meta,
+    created_at: new Date().toISOString(), read_at: null, pending: true, failed: false,
+    reply_to: replyTo?.id || null, local: { url: URL.createObjectURL(blob), duration },
+  };
+  replyTo = null;
+  $("#compose-context").hidden = true;
+  message.retry = () => {
+    dropLocal(id);
+    sendVoice(blob, duration, mime);
+  };
+  merge([message]);
+  render();
+  scrollToBottom(true);
+  try {
+    await uploadFile("media", path, blob, mime);
+    const { data, error } = await sb
+      .from("messages")
+      .insert({ id, conversation_id: conversationId, kind: "voice", media_path: path, meta, reply_to: message.reply_to })
+      .select()
+      .single();
+    if (error) {
+      removeMediaFiles([path]).catch(() => {});
+      throw error;
+    }
+    merge([{ ...data, local: null }]);
+    notifyMessage(data.id);
+    refreshChats();
+  } catch (error) {
+    merge([{ id, conversation_id: conversationId, pending: false, failed: true }]);
+    toast(/row-level security/i.test(error.message || "") ? t("errBlockedSend") : errorText(error), 5000);
+  } finally {
+    if (current?.id === conversationId) render();
+  }
+}
+
+/** ▶ ───── 0:12 — plays a voice message (one at a time). */
+function voicePlayer(message) {
+  const duration = message.meta?.duration || message.local?.duration || 0;
+  const button = el("button", { class: "vp-play", type: "button", "aria-label": t("play") }, icon("play"));
+  const fill = el("span", { class: "vp-fill" });
+  const time = el("span", { class: "vp-time" }, formatDuration(duration));
+  let sound = null;
+  const reset = () => {
+    button.replaceChildren(icon("play"));
+    fill.style.width = "0";
+    time.textContent = formatDuration(duration);
+  };
+  button.addEventListener("click", async (event) => {
+    event.stopPropagation();
+    if (!sound) {
+      const src = message.local?.url || (message.media_path ? await signedUrl(message.media_path).catch(() => null) : null);
+      if (!src) return toast(t("errNetwork"));
+      sound = new Audio(src);
+      sound.addEventListener("timeupdate", () => {
+        const total = Number.isFinite(sound.duration) && sound.duration > 0 ? sound.duration : duration || 1;
+        fill.style.width = `${Math.min(100, (sound.currentTime / total) * 100)}%`;
+        time.textContent = formatDuration(sound.currentTime);
+      });
+      sound.addEventListener("ended", reset);
+      sound.addEventListener("pause", () => button.replaceChildren(icon("play")));
+      sound.addEventListener("error", () => toast(t("voiceCantPlay")));
+    }
+    if (sound.paused) {
+      if (playingVoice && playingVoice !== sound) playingVoice.pause();
+      playingVoice = sound;
+      sound.play().then(() => button.replaceChildren(icon("pause"))).catch(() => toast(t("voiceCantPlay")));
+    } else {
+      sound.pause();
+    }
+  });
+  return el("div", { class: "voice-player" }, button, el("span", { class: "vp-bar" }, fill), time);
+}
+
+// ---------------------------------------------------------------------
+// Forward
+// ---------------------------------------------------------------------
+
+function openForward(message) {
+  const targets = getConversations().filter((c) => !c.hidden && !c.i_blocked && c.id !== message.conversation_id);
+  if (!targets.length) return toast(t("noChatsToForward"));
+  openSheet({
+    title: t("forwardTo"),
+    items: targets.map((c) => ({ icon: "forward", label: c.other_display_name, onClick: () => forwardTo(c, message) })),
+  });
+}
+
+async function forwardTo(conv, message) {
+  try {
+    const row = { id: uuid(), conversation_id: conv.id, kind: message.kind };
+    if (message.kind === "text") {
+      row.body = message.body;
+    } else {
+      // photos, videos and voice messages are copied into the other chat's folder
+      const ext = (message.media_path.split(".").pop() || "bin").slice(0, 5);
+      row.media_path = `${conv.id}/${row.id}.${ext}`;
+      const { error } = await sb.storage.from("media").copy(message.media_path, row.media_path);
+      if (error) throw error;
+      row.meta = { ...(message.meta || {}) };
+      if (row.meta.poster_path) {
+        const poster = `${conv.id}/${row.id}-poster.jpg`;
+        const copied = await sb.storage.from("media").copy(row.meta.poster_path, poster);
+        row.meta.poster_path = copied.error ? null : poster;
+      }
+    }
+    const { data, error } = await sb.from("messages").insert(row).select().single();
+    if (error) throw error;
+    notifyMessage(data.id);
+    refreshChats();
+    toast(t("forwarded"));
+  } catch (error) {
+    toast(errorText(error));
+  }
+}
+
+// ---------------------------------------------------------------------
+// Search in the chat
+// ---------------------------------------------------------------------
+
+function openSearch() {
+  $("#chat-search").hidden = false;
+  $("#chat-search-input").value = "";
+  $("#chat-search-results").hidden = true;
+  $("#chat-search-input").focus();
+}
+
+function closeSearch() {
+  $("#chat-search").hidden = true;
+  $("#chat-search-results").replaceChildren();
+  $("#chat-search-results").hidden = true;
+}
+
+async function runSearch() {
+  const query = $("#chat-search-input").value.trim();
+  const box = $("#chat-search-results");
+  if (query.length < 2 || !current) {
+    box.hidden = true;
+    return;
+  }
+  const id = current.id;
+  const pattern = `%${query.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
+  const { data, error } = await sb
+    .from("messages")
+    .select("id, body, created_at, sender_id")
+    .eq("conversation_id", id)
+    .eq("kind", "text")
+    .is("deleted_at", null)
+    .ilike("body", pattern)
+    .order("created_at", { ascending: false })
+    .limit(30);
+  if (current?.id !== id || $("#chat-search-input").value.trim() !== query) return;
+  box.hidden = false;
+  if (error) return box.replaceChildren(el("p", { class: "hint" }, errorText(error)));
+  const hits = (data || []).filter((m) => m.body);
+  if (!hits.length) return box.replaceChildren(el("p", { class: "hint" }, t("noSearchResults")));
+  box.replaceChildren(...hits.map((m) => {
+    const when = new Date(m.created_at);
+    return el("button", { class: "search-hit", type: "button", onclick: () => goToMessage(m) },
+      el("small", {}, `${senderName(m)} · ${formatDay(when)} ${formatTime(when)}`),
+      el("span", {}, m.body.slice(0, 120)));
+  }));
+}
+
+async function goToMessage(message) {
+  closeSearch();
+  for (let i = 0; i < 20 && hasOlder && !messages.some((m) => m.id === message.id); i++) await loadOlder();
+  jumpTo(message.id);
+}
+
+/** Scrolls to a message and makes it flash (a reply's quote, a search result). */
+function jumpTo(id) {
+  const node = nodes.get(id);
+  if (!node?.isConnected) return;
+  node.scrollIntoView({ block: "center", behavior: "smooth" });
+  node.classList.add("highlight");
+  setTimeout(() => node.classList.remove("highlight"), 1600);
 }
 
 // ---------------------------------------------------------------------

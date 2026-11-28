@@ -11,7 +11,7 @@ import {
   sendTestNotification, checkForUpdate,
 } from "./push.js";
 import { refreshPresence } from "./presence.js";
-import { soundsOn, vibrationOn } from "./sounds.js";
+import { soundsOn, vibrationOn, ringtoneChoice, messageSoundChoice, previewSound, stopPreview } from "./sounds.js";
 import { showPrivacy, privacyLink } from "./auth.js";
 import { shareMyUsername } from "./contacts.js";
 
@@ -264,9 +264,25 @@ async function notificationsPage(box) {
     card(t("inApp"),
       toggle(t("sounds"), t("soundsSub"), soundsOn(), (checked) => localStorage.setItem("sounds", checked ? "on" : "off")),
       toggle(t("vibration"), t("vibrationSub"), vibrationOn(), (checked) => localStorage.setItem("vibrate", checked ? "on" : "off"))),
+    card(t("ringtone"),
+      radios("ringtone", [["marimba", t("toneMarimba")], ["bells", t("toneBells")], ["modern", t("toneModern")], ["melody", t("toneMelody")], ["classic", t("toneClassic")]],
+        ringtoneChoice(), (v) => {
+          localStorage.setItem("ringtone", v);
+          previewSound("ringtone", v);   // hear it right away
+        }),
+      el("p", { class: "note" }, t("ringtoneNote"))),
+    card(t("messageSound"),
+      radios("messageSound", [["chime", t("msgChime")], ["pop", t("msgPop")], ["ding", t("msgDing")], ["bubble", t("msgBubble")], ["soft", t("msgSoft")], ["none", t("msgNone")]],
+        messageSoundChoice(), (v) => {
+          localStorage.setItem("messageSound", v);
+          if (v !== "none") previewSound("message", v);
+        })),
     card("", testButton, el("p", { class: "note" }, t("testNote"))),
   );
 }
+
+// a sound being tried out stops when leaving the page
+window.addEventListener("hashchange", stopPreview);
 
 // --- Privacy & security ---
 

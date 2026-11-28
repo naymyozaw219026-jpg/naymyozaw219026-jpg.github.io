@@ -237,11 +237,12 @@ $("#dialog")?.addEventListener("click", (e) => {
 // --- bottom sheet (menus) ---
 
 /** openSheet({ title, items: [{ icon, label, danger, onClick }] }) */
-export function openSheet({ title = "", items }) {
+export function openSheet({ title = "", items, top = null }) {
   const backdrop = $("#sheet");
   const sheet = backdrop.firstElementChild;
   sheet.replaceChildren(...[
     title ? el("div", { class: "sheet-title" }, title) : null,
+    top,   // e.g. the reaction emoji above a message's menu
     ...items.filter(Boolean).map((item) =>
       el("button", {
         class: `sheet-item ${item.danger ? "danger" : ""}`,

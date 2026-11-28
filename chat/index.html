@@ -76,6 +76,9 @@
     <!-- iPhone Safari's own Share and "Add to Home Screen" symbols, for the iPhone install steps -->
       <symbol id="i-ios-share" viewBox="0 0 24 24"><path d="M12 2 8 6l1.4 1.4L11 5.8V15h2V5.8l1.6 1.6L16 6zM6 9h3v2H7v9h10v-9h-2V9h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1z"/></symbol>
       <symbol id="i-add-box" viewBox="0 0 24 24"><path d="M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4zm0 2a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm4 3h2v3h3v2h-3v3h-2v-3H8v-2h3z"/></symbol>
+      <symbol id="i-reply" viewBox="0 0 24 24"><path d="M10 9V5l-7 7 7 7v-4.1c5 0 8.5 1.6 11 5.1-1-5-4-10-11-11z"/></symbol>
+      <symbol id="i-forward" viewBox="0 0 24 24"><path d="M14 9V5l7 7-7 7v-4.1c-5 0-8.5 1.6-11 5.1 1-5 4-10 11-11z"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></symbol>
       <symbol id="i-share" viewBox="0 0 24 24"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/></symbol>
     <symbol id="i-outgoing" viewBox="0 0 24 24"><path d="M9 5v2h6.59L4 18.59 5.41 20 17 8.41V15h2V5z"/></symbol>
     <symbol id="i-incoming" viewBox="0 0 24 24"><path d="M20 5.41 18.59 4 7 15.59V9H5v10h10v-2H8.41z"/></symbol>
@@ -349,6 +352,13 @@
         <button class="icon-btn brand" type="button" id="btn-video-call" data-i18n-aria="videoCall"><svg class="i"><use href="#i-video"/></svg></button>
         <button class="icon-btn brand" type="button" id="btn-chat-more" data-i18n-aria="more"><svg class="i"><use href="#i-more"/></svg></button>
       </header>
+      <!-- search in this chat (⋮ → Search) -->
+      <div id="chat-search" class="chat-search" hidden>
+        <svg class="i"><use href="#i-search"/></svg>
+        <input id="chat-search-input" type="search" autocomplete="off" data-i18n-placeholder="searchInChat" data-i18n-aria="searchInChat">
+        <button class="icon-btn muted" type="button" id="chat-search-close" data-i18n-aria="close"><svg class="i"><use href="#i-close"/></svg></button>
+        <div id="chat-search-results" class="chat-search-results" hidden></div>
+      </div>
 
       <div id="messages" class="messages">
         <button id="load-older" class="load-older" type="button" data-i18n="loadOlder" hidden></button>
@@ -361,6 +371,19 @@
         <button class="link-btn" type="button" id="btn-unblock-bar" data-i18n="unblock"></button>
       </div>
 
+      <!-- answering / editing a message: shown above the text box -->
+      <div id="compose-context" class="compose-context" hidden>
+        <svg class="i cc-icon"><use href="#i-reply"/></svg>
+        <div class="cc-text"><b id="cc-title"></b><span id="cc-snippet"></span></div>
+        <button class="icon-btn muted" type="button" id="cc-close" data-i18n-aria="cancel"><svg class="i"><use href="#i-close"/></svg></button>
+      </div>
+      <!-- recording a voice message (the mic button) -->
+      <div id="voice-bar" class="voice-bar" hidden>
+        <button class="icon-btn muted" type="button" id="voice-cancel" data-i18n-aria="delete"><svg class="i"><use href="#i-delete"/></svg></button>
+        <span class="rec-dot"></span><span id="voice-time" class="voice-time">0:00</span>
+        <span class="voice-hint" data-i18n="recordingVoice"></span>
+        <button class="voice-send" type="button" id="voice-send" data-i18n-aria="send"><svg class="i"><use href="#i-send"/></svg></button>
+      </div>
       <form id="composer" class="composer">
         <button class="icon-btn muted" type="button" id="btn-emoji" data-i18n-aria="emoji"><svg class="i"><use href="#i-emoji"/></svg></button>
         <div class="composer-box">
@@ -368,6 +391,7 @@
           <button class="icon-btn muted" type="button" id="btn-attach" data-i18n-aria="attach"><svg class="i"><use href="#i-attach"/></svg></button>
         </div>
         <button class="send-btn" type="submit" data-i18n-aria="send"><svg class="i"><use href="#i-send"/></svg></button>
+        <button class="mic-btn" type="button" id="btn-voice" data-i18n-aria="recordVoice"><svg class="i"><use href="#i-mic"/></svg></button>
       </form>
       <div id="emoji-panel" class="emoji-panel" hidden></div>
     </section>
