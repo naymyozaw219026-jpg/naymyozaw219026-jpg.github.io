@@ -1,6 +1,6 @@
 // Service worker: lets the app open without internet (shows the last version) and shows
 // notifications for new messages and calls when the app is closed.
-const CACHE = "fita-1.2.7";
+const CACHE = "fita-1.2.8";
 const SHELL = [
   "./",
   "index.html",
@@ -9,7 +9,7 @@ const SHELL = [
   "vendor/supabase.js",
   "js/app.js", "js/auth.js", "js/calllog.js", "js/calls.js", "js/chat.js", "js/chats.js", "js/config.js",
   "js/contacts.js", "js/db.js", "js/emoji.js", "js/i18n.js", "js/media.js", "js/presence.js", "js/profile.js",
-  "js/push.js", "js/realtime.js", "js/sounds.js", "js/ui.js", "js/update.js",
+  "js/push.js", "js/realtime.js", "js/sounds.js", "js/ui.js", "js/update.js", "js/network.js",
   "icons/icon-192.png", "icons/icon-96.png", "icons/badge-96.png", "icons/favicon-32.png",
 ];
 

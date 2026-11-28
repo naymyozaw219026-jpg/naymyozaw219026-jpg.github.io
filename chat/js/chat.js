@@ -2,7 +2,7 @@
 import { sb, state, rpc } from "./db.js";
 import { CONFIG } from "./config.js";
 import {
-  $, el, icon, avatar, personOf, formatTime, formatDay, sameCalendarDay, linkify, uuid, toast, errorText,
+  $, el, icon, avatar, personOf, formatTime, formatDay, sameCalendarDay, linkify, uuid, toast, errorText, isNetworkError,
   debounce, openSheet, confirmDialog, isEmojiOnly, lastSeenText, formatDuration, shareText,
 } from "./ui.js";
 import { t } from "./i18n.js";
@@ -351,6 +351,14 @@ async function sendBody(body) {
   await deliverText(message);
 }
 
+/** Sends again every message of the open chat that could not be sent (the internet is back). */
+export function retryFailed() {
+  if (!current || !navigator.onLine) return;
+  for (const message of messages) {
+    if (message.failed && message.retry) message.retry();
+  }
+}
+
 async function deliverText(message) {
   merge([{ id: message.id, conversation_id: message.conversation_id, pending: true, failed: false }]);
   render();
@@ -363,7 +371,17 @@ async function deliverText(message) {
     merge([{ id: message.id, conversation_id: message.conversation_id, pending: false, failed: false }]);   // saved by an earlier try
   } else if (error) {
     merge([{ id: message.id, conversation_id: message.conversation_id, pending: false, failed: true }]);
-    toast(/row-level security/i.test(error.message) ? t("errBlockedSend") : errorText(error));
+    if (isNetworkError(error)) {
+      // a weak line (often in Myanmar): try again by itself a few times, then once back online
+      message.attempts = (message.attempts || 0) + 1;
+      if (message.attempts <= 3) {
+        setTimeout(() => {
+          if (current?.id === message.conversation_id && messages.find((m) => m.id === message.id)?.failed) deliverText(message);
+        }, [5000, 15000, 30000][message.attempts - 1]);
+      }
+    } else {
+      toast(/row-level security/i.test(error.message) ? t("errBlockedSend") : errorText(error));
+    }
   } else {
     merge([data]);
     notifyMessage(data.id);

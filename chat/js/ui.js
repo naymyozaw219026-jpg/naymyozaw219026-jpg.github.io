@@ -61,10 +61,17 @@ export function toast(message, ms = 3200) {
 }
 
 /** Turns a Supabase / network error into a sentence for the user. */
+/** true when a request failed because the internet (or the server) could not be reached */
+export function isNetworkError(error) {
+  if (!error) return false;
+  const message = error.message || error.error_description || String(error);
+  return error.name === "TypeError" || /failed to fetch|networkerror|network request|load failed|fetch failed/i.test(message);
+}
+
 export function errorText(error) {
   if (!error) return "";
   const message = error.message || error.error_description || String(error);
-  if (error.name === "TypeError" || /failed to fetch|networkerror|network request|load failed/i.test(message)) return t("errNetwork");
+  if (isNetworkError(error)) return t("errNetwork");
   if (/JWT|token.*expired|not signed in/i.test(message)) return t("errSession");
   return t("errGeneric", { msg: message });
 }

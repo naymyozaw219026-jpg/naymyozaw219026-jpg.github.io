@@ -400,7 +400,7 @@ function appearancePage(box) {
           }
         })),
     card(t("textSize"),
-      radios("textSize", [["", t("textNormal")], ["large", t("textLarge")]],
+      radios("textSize", [["", t("textNormal")], ["large", t("textLarge")], ["xlarge", t("textXLarge")]],
         localStorage.getItem("textSize") || "", (v) => {
           if (v) {
             localStorage.setItem("textSize", v);

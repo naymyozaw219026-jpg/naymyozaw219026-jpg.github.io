@@ -95,6 +95,7 @@ button { cursor: pointer; }
 a { color: inherit; text-decoration: none; }
 [hidden] { display: none !important; }
 :root[data-text-size="large"], :root[data-text-size="large"] body { font-size: 18px; }
+:root[data-text-size="xlarge"], :root[data-text-size="xlarge"] body { font-size: 20px; }   /* for older eyes */
 @media (pointer: coarse) { .bubble { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } }
 :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
@@ -501,6 +502,19 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .day span { display: inline-block; padding: 4px 12px; border-radius: 12px; background: var(--surface-2); color: var(--text-2); font-size: 0.75rem; font-weight: 600; }
 /* a long press on a chat opens its menu: no text selection or link preview */
 #chat-list a.row { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-user-drag: none; }
+/* "No internet — reconnecting…" */
+.offline-bar {
+  position: fixed; left: 0; right: 0; top: 0; z-index: 9000;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: calc(6px + env(safe-area-inset-top)) 12px 6px;
+  background: #475569; color: #fff; font-size: 0.85rem; font-weight: 600;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+}
+.offline-bar[hidden] { display: none; }
+/* the screens move down under the bar, so its back button and title stay usable */
+html.is-offline .screen { top: calc(32px + env(safe-area-inset-top)); }
+.offline-bar .dot { width: 8px; height: 8px; border-radius: 50%; background: #fbbf24; animation: offline-pulse 1.2s ease-in-out infinite; }
+@keyframes offline-pulse { 50% { opacity: 0.3; } }
 .chat-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; color: var(--text-2); padding: 56px 20px; }
 /* the waving hand is a button (tap = send 👋): a soft round pad, waving now and then */
 .chat-empty .wave {

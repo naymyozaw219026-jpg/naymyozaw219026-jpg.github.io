@@ -150,6 +150,7 @@ async function signup(event) {
     if (error) return fail(authErrorText(error));
     // With "Confirm email" switched on, Supabase creates the user but gives no session.
     if (!data.session) return fail(t("errConfirmEmail"));
+    localStorage.setItem("showTips", "1");   // a new person: a short welcome with 3 tips (app.js)
 
     if (signupPhoto) {
       try {

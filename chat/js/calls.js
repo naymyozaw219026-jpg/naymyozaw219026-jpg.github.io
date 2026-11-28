@@ -267,7 +267,7 @@ function newCall(call, role, other, stream) {
     seen: new Set(), pendingCandidates: [], remoteSet: false, chain: Promise.resolve(),
     timer: null, ringTimeout: null, startedAt: 0, facing: "user", micOn: true,
     camOn: stream.getVideoTracks().length > 0,
-    ended: false, wakeLock: null, restartTimer: null, restarted: 0, connectTimer: null,
+    ended: false, wakeLock: null, restartTimer: null, restarted: 0, connectTimer: null, qualityTimer: null, weak: false,
     remoteCam: false, videoWatch: null, audioSender: null, routes: null, speakerOn: false, busy: false,
   };
 }
@@ -428,6 +428,8 @@ function onConnectionState(a, connectionState) {
     clearTimeout(a.connectTimer);
     stopRinging();
     $("#call-screen").classList.remove("ringing");
+    tuneSenders(a);
+    watchQuality(a);
     if (!a.startedAt) {
       a.startedAt = Date.now();
       a.timer = setInterval(() => ($("#call-timer").textContent = formatDuration((Date.now() - a.startedAt) / 1000)), 1000);
@@ -450,6 +452,54 @@ function onConnectionState(a, connectionState) {
       }, 15000);
     }
   }
+}
+
+/** Sound comes first: video at most ~0.8 Mbit/s (sharp on a phone screen, and lighter on weak lines
+ *  and on the TURN relay's monthly allowance); the browser still lowers it further when the line is bad. */
+async function tuneSenders(a) {
+  for (const sender of a.pc?.getSenders() || []) {
+    if (!sender.track) continue;
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings?.length) continue;
+      if (sender.track.kind === "video") {
+        params.encodings[0].maxBitrate = 800000;
+      } else {
+        params.encodings[0].priority = "high";
+        params.encodings[0].networkPriority = "high";
+      }
+      await sender.setParameters(params);
+    } catch {
+      // not supported here: the browser's own adapting still works
+    }
+  }
+}
+
+/** Every 3 s during a call: much lost sound or a long delay = "Weak connection" under the name. */
+function watchQuality(a) {
+  if (a.qualityTimer) return;
+  let lastLost = 0, lastReceived = 0;
+  a.qualityTimer = setInterval(async () => {
+    if (active !== a || a.pc?.connectionState !== "connected") return;
+    try {
+      let rtt = 0, lost = 0, received = 0;
+      (await a.pc.getStats()).forEach((s) => {
+        if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded") rtt = s.currentRoundTripTime || 0;
+        if (s.type === "inbound-rtp" && s.kind === "audio") { lost = s.packetsLost || 0; received = s.packetsReceived || 0; }
+      });
+      const newLost = lost - lastLost, newReceived = received - lastReceived;
+      lastLost = lost;
+      lastReceived = received;
+      const lossRate = newLost > 0 ? newLost / (newLost + Math.max(newReceived, 0)) : 0;
+      const weak = rtt > 0.6 || lossRate > 0.08;
+      if (weak !== a.weak) {
+        a.weak = weak;
+        setStatus(weak ? t("weakConnection") : "");
+      }
+    } catch {
+      // no statistics on this browser
+    }
+  }, 3000);
 }
 
 /** Answered, but picture and sound only flow once the two phones reach each other. When that doesn't
@@ -542,6 +592,7 @@ function finish(message) {
   clearTimeout(a.ringTimeout);
   clearTimeout(a.restartTimer);
   clearTimeout(a.connectTimer);
+  clearInterval(a.qualityTimer);
   stopStream(a.local);
   try {
     a.pc?.close();
@@ -715,6 +766,7 @@ async function cameraOn(a) {
   a.local.addTrack(track);
   await sender?.replaceTrack(track);
   a.camOn = true;
+  tuneSenders(a);   // voice call -> video: the video cap applies to the new picture too
   const local = $("#local-video");
   local.srcObject = a.local;
   local.classList.toggle("back-camera", a.facing === "environment");

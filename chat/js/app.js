@@ -4,7 +4,8 @@
 // phone's Back button, reloading, and links from notifications all work.
 import { sb, state, isConfigured, loadMe, checkRoute, routeKnown } from "./db.js";
 import { applyI18n, getLang, t } from "./i18n.js";
-import { $, $$, showScreen, toast, errorText, overlayOpen } from "./ui.js";
+import { $, $$, showScreen, toast, errorText, overlayOpen, alertDialog } from "./ui.js";
+import { CONFIG } from "./config.js";
 import * as auth from "./auth.js";
 import * as chats from "./chats.js";
 import * as contacts from "./contacts.js";
@@ -18,6 +19,7 @@ import { startPresence, stopPresence } from "./presence.js";
 import { cleanupExpiredMedia } from "./media.js";
 import { playMessageSound } from "./sounds.js";
 import { watchForUpdates } from "./update.js";
+import { initNetwork, onBackOnline } from "./network.js";
 
 const TABS = ["chats", "calls", "contacts", "profile"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -131,6 +133,22 @@ async function setSession(session) {
   }
   startServices();
   route();
+  showIntro();
+}
+
+/** Once: a welcome with 3 tips right after signing up; otherwise, after an update, what's new. */
+function showIntro() {
+  const seen = localStorage.getItem("seenVersion");
+  const tips = localStorage.getItem("showTips");
+  localStorage.setItem("seenVersion", CONFIG.APP_VERSION);
+  localStorage.removeItem("showTips");
+  const key = tips ? "tips" : seen !== CONFIG.APP_VERSION ? "whatsNew" : null;
+  if (!key) return;
+  setTimeout(() => {
+    // not on top of a call, a ringing phone or another dialog
+    if (overlayOpen() || calls.inCall() || !$("#incoming-screen").hidden) return;
+    alertDialog({ title: t(`${key}Title`), text: t(`${key}Text`) });
+  }, 900);
 }
 
 /** The server writes notifications in the language the person uses in the app. */
@@ -188,6 +206,11 @@ async function boot() {
   if (textSize) document.documentElement.dataset.textSize = textSize;
   push.registerServiceWorker();
   watchForUpdates(appIsBusy);
+  initNetwork();
+  onBackOnline(() => chat.retryFailed());
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") chat.retryFailed();
+  });
 
   if (!isConfigured) {
     show("setup");
