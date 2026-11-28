@@ -1,6 +1,6 @@
 // Service worker: lets the app open without internet (shows the last version) and shows
 // notifications for new messages and calls when the app is closed.
-const CACHE = "fita-1.2.4";
+const CACHE = "fita-1.2.5";
 const SHELL = [
   "./",
   "index.html",
@@ -64,6 +64,8 @@ self.addEventListener("fetch", (event) => {
 
 // --- notifications ---
 
+const APPLE = /AppleWebKit/.test(self.navigator.userAgent) && !/Chrome|Chromium|Android|Edg/.test(self.navigator.userAgent);
+
 self.addEventListener("push", (event) => {
   let data = {};
   try {
@@ -83,7 +85,15 @@ self.addEventListener("push", (event) => {
       ringing.forEach((notification) => notification.close());
     }
 
-    if (appOnScreen && data.type !== "test") return;
+    if (appOnScreen && data.type !== "test") {
+      // Safari (iPhone / iPad / Mac) stops sending push messages to a site that gets them without
+      // showing a notification: there one is shown quietly and taken away at once.
+      if (APPLE) {
+        await self.registration.showNotification("Fita chat", { tag: "quiet", silent: true });
+        (await self.registration.getNotifications({ tag: "quiet" })).forEach((n) => n.close());
+      }
+      return;
+    }
 
     const isCall = data.type === "call";
     await self.registration.showNotification(data.title || "Fita chat", {

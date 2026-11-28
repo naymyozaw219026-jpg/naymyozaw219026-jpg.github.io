@@ -159,6 +159,7 @@ async function acceptIncoming() {
   showCallScreen();
   setStatus(t("connecting"));
   const a = active;
+  waitForConnection(a);
   await initSpeaker(a);
   if (active !== a) return;
   await setupPeer(a);
@@ -266,7 +267,7 @@ function newCall(call, role, other, stream) {
     seen: new Set(), pendingCandidates: [], remoteSet: false, chain: Promise.resolve(),
     timer: null, ringTimeout: null, startedAt: 0, facing: "user", micOn: true,
     camOn: stream.getVideoTracks().length > 0,
-    ended: false, wakeLock: null, restartTimer: null, restarted: 0,
+    ended: false, wakeLock: null, restartTimer: null, restarted: 0, connectTimer: null,
     remoteCam: false, videoWatch: null, audioSender: null, routes: null, speakerOn: false, busy: false,
   };
 }
@@ -424,6 +425,7 @@ function onConnectionState(a, connectionState) {
   if (active !== a || a.ended) return;
   if (connectionState === "connected") {
     clearTimeout(a.restartTimer);
+    clearTimeout(a.connectTimer);
     stopRinging();
     $("#call-screen").classList.remove("ringing");
     if (!a.startedAt) {
@@ -450,6 +452,16 @@ function onConnectionState(a, connectionState) {
   }
 }
 
+/** Answered, but picture and sound only flow once the two phones reach each other. When that doesn't
+ *  happen in time (a network that blocks it and no TURN relay), end the call and say so, instead of
+ *  leaving both people looking at a silent screen. */
+function waitForConnection(a) {
+  if (a.startedAt || a.connectTimer) return;
+  a.connectTimer = setTimeout(() => {
+    if (active === a && !a.startedAt) endWith("failed");
+  }, CONFIG.CONNECT_SECONDS * 1000);
+}
+
 /** After a network change (Wi-Fi <-> mobile data): the caller renegotiates the connection. */
 async function restartIce(a) {
   if (active !== a || a.ended || a.role !== "caller" || !a.pc) return;
@@ -474,6 +486,7 @@ function onActiveUpdate(call) {
       clearTimeout(a.ringTimeout);
       $("#call-screen").classList.remove("ringing");
       if (!a.startedAt) setStatus(t("connecting"));
+      waitForConnection(a);
     }
   } else if (call.status !== "ringing") {
     const text = {
@@ -513,6 +526,7 @@ function endWith(reason) {
     if (stillRinging) notifyCallEnded(a.call.id);
   });
   const text = reason === "timeout" ? t("callNoAnswer") : reason === "failed" ? t("callFailed") : t("callEnded");
+  if (reason === "failed") toast(t("callFailedHelp"), 8000);
   finish(text);
 }
 
@@ -527,6 +541,7 @@ function finish(message) {
   clearInterval(a.videoWatch);
   clearTimeout(a.ringTimeout);
   clearTimeout(a.restartTimer);
+  clearTimeout(a.connectTimer);
   stopStream(a.local);
   try {
     a.pc?.close();
@@ -620,7 +635,10 @@ function attachRemote(a) {
   const audio = $("#remote-audio");
   if (audio.srcObject !== a.remote) {
     audio.srcObject = a.remote;
-    audio.play?.().catch(() => {});
+    // iPhone (Safari) may refuse to start sound without a tap: then the next tap anywhere starts it
+    audio.play?.().catch(() => {
+      document.addEventListener("pointerdown", () => audio.srcObject && audio.play().catch(() => {}), { once: true, capture: true });
+    });
   }
   const video = $("#remote-video");
   video.muted = true;
@@ -718,13 +736,34 @@ function flipCamera() {
   if (!a?.camOn) return;
   exclusive(a, async () => {
     const facing = a.facing === "user" ? "environment" : "user";
+    const open = async (side) => {
+      try {
+        return await navigator.mediaDevices.getUserMedia({ video: { ...videoConstraints(side), facingMode: { exact: side } } });
+      } catch {
+        return navigator.mediaDevices.getUserMedia({ video: videoConstraints(side) });
+      }
+    };
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { ...videoConstraints(facing), facingMode: { exact: facing } } });
+      stream = await open(facing);
     } catch {
+      // iPhones (and some Android phones) can't open a second camera while one is on:
+      // let go of the current camera first, then open the other one (or the old one again)
+      a.local.getVideoTracks().forEach((track) => track.stop());
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints(facing) });
+        stream = await open(facing);
       } catch (error) {
+        try {
+          const back = await open(a.facing);
+          if (active !== a || !a.camOn) return stopStream(back);
+          const track = back.getVideoTracks()[0];
+          await videoSender(a)?.replaceTrack(track);
+          a.local.getVideoTracks().forEach((old) => a.local.removeTrack(old));
+          a.local.addTrack(track);
+          $("#local-video").srcObject = a.local;
+        } catch {
+          // no camera at all now: the picture stops, the call goes on
+        }
         return toast(mediaErrorText(error));
       }
     }

@@ -62,6 +62,10 @@ window.addEventListener("appinstalled", () => {
 
 export const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 export const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+/** Opened inside Messenger / Facebook / Instagram / LINE / KakaoTalk / Telegram …: their own little
+ *  browser can't add apps to the Home Screen (same test as the download page). */
+export const inAppBrowser = () => /FBAN|FBAV|FB_IAB|FBIOS|Instagram|Line\/|MicroMessenger|KAKAOTALK|Viber|Telegram|Snapchat|musical_ly|BytedanceWebview/i.test(navigator.userAgent)
+  || (isIos() && !/Safari\//.test(navigator.userAgent) && !isStandalone());
 export const canInstall = () => Boolean(installEvent) || (isIos() && !isStandalone());
 
 export async function installApp() {
@@ -72,7 +76,40 @@ export async function installApp() {
     document.dispatchEvent(new Event("installchange"));
     return;
   }
-  alertDialog({ title: t("installTitle"), text: isIos() ? t("installIos") : t("installAndroid") });
+  if (isIos()) return alertDialog({ title: t(inAppBrowser() ? "installIosTitleInApp" : "installIosTitle"), extra: iosSteps() });
+  alertDialog({ title: t("installTitle"), text: t("installAndroid") });
+}
+
+/** iPhone: Apple lets nobody install a web app with one tap, so the three taps in Safari, with
+ *  pictures of the buttons to look for. */
+function iosSteps() {
+  // "**bold**" in the texts marks the button names
+  const rich = (text) => text.split(/\*\*(.+?)\*\*/).map((part, i) => (i % 2 ? el("b", {}, part) : part));
+  const step = (badge, text, sub) => el("li", {}, el("span", { class: "step-icon" }, badge),
+    el("span", {}, ...rich(text), sub ? el("small", {}, ...rich(sub)) : null));
+  const inApp = inAppBrowser();
+  const url = location.origin + location.pathname;
+  return el("div", {},
+    el("ol", { class: "install-steps" },
+      // inside Messenger etc.: first get to Safari
+      inApp ? step(el("b", { class: "dots" }, "•••"), t("iosInAppStep"), t("iosInAppStepSub")) : null,
+      step(icon("ios-share"), t("iosStep1"), t("iosStep1Sub")),
+      step(icon("add-box"), t("iosStep2"), t("iosStep2Sub")),
+      step(el("img", { src: "icons/icon-96.png", alt: "" }), t("iosStep3"), t("iosStep3Sub"))),
+    inApp ? el("div", { class: "install-copy" },
+      el("button", {
+        class: "btn small", type: "button",
+        onclick: async () => {
+          try {
+            await navigator.clipboard.writeText(url);
+            toast(t("copied"));
+          } catch {
+            // the link is written below: a long press copies it
+          }
+        },
+      }, icon("copy"), t("iosCopyLink")),
+      el("code", {}, url)) : null,
+    el("p", { class: "install-note" }, t("iosNoOneTap")));
 }
 
 // ---------------------------------------------------------------------
@@ -216,7 +253,7 @@ export function renderBanners(container) {
     }));
   }
   if (!isStandalone() && canInstall() && !dismissed("install")) {
-    items.push(banner("install", t("bannerInstallTitle"), t("bannerInstallText"), t("install"), "install", async () => {
+    items.push(banner("install", t("bannerInstallTitle"), t(isIos() ? "bannerInstallTextIos" : "bannerInstallText"), t("install"), "install", async () => {
       await installApp();
       renderBanners(container);
     }));
