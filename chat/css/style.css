@@ -804,25 +804,9 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .call-screen.has-video .call-backdrop { display: none; }
 .call-top { position: absolute; top: 0; left: 0; right: 0; padding: calc(18px + env(safe-area-inset-top)) 20px 0; text-align: center; z-index: 2; }
 .call-timer { font-weight: 700; font-size: 1.05rem; text-shadow: 0 1px 4px rgb(0 0 0 / 0.5); font-variant-numeric: tabular-nums; }
-/* Switch front/back camera: top right, like Messenger (only while my camera is on) */
-.call-flip {
-  position: absolute;
-  top: calc(8px + env(safe-area-inset-top));
-  right: 14px;
-  width: 44px;
-  height: 44px;
-  border: 0;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  color: #fff;
-  background: rgb(0 0 0 / 0.3);
-  backdrop-filter: blur(10px);
-}
-.call-flip .i { width: 22px; height: 22px; }
 .local-video {
   position: absolute;
-  top: calc(64px + env(safe-area-inset-top));
+  top: calc(16px + env(safe-area-inset-top));
   right: 16px;
   width: 112px;
   height: 160px;
@@ -836,11 +820,10 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .local-video.back-camera { transform: none; }
 .call-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 20px; z-index: 1; }
 .call-screen.has-video .call-center { display: none; }
-.call-center .avatar { box-shadow: 0 0 0 6px rgb(255 255 255 / 0.15), 0 0 0 14px rgb(255 255 255 / 0.07); margin-bottom: 14px; }
+/* like Messenger: a clean round photo, no rings around it */
+.call-center .avatar { margin-bottom: 14px; }
 .call-center h2 { font-size: 1.7rem; font-weight: 800; }
 .call-center p { opacity: 0.85; }
-.ringing .call-center .avatar { animation: pulse 1.6s infinite; }
-@keyframes pulse { 0%, 100% { box-shadow: 0 0 0 6px rgb(255 255 255 / 0.15), 0 0 0 14px rgb(255 255 255 / 0.07); } 50% { box-shadow: 0 0 0 12px rgb(255 255 255 / 0.18), 0 0 0 26px rgb(255 255 255 / 0.05); } }
 .call-controls {
   position: absolute;
   left: 0;
@@ -848,11 +831,14 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
   bottom: 0;
   display: flex;
   justify-content: center;
-  gap: 18px;
-  padding: 20px 16px calc(36px + env(safe-area-inset-bottom));
+  gap: min(18px, 3.5vw);
+  padding: 20px 12px calc(36px + env(safe-area-inset-bottom));
   background: linear-gradient(transparent, rgb(0 0 0 / 0.45));
   z-index: 4;
 }
+/* up to 5 buttons (with switch camera) must fit on narrow phones too: a little smaller there */
+.call-controls .call-btn { width: min(64px, 15vw); height: min(64px, 15vw); flex: none; }
+.call-controls .call-btn .i { width: min(28px, 6.6vw); height: min(28px, 6.6vw); }
 .call-btn {
   width: 64px;
   height: 64px;
@@ -874,7 +860,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .incoming-bg { position: absolute; inset: 0; background: var(--gradient-hero); }
 .incoming-bg.blur-photo { background-size: cover; background-position: center; filter: blur(30px) brightness(0.5); transform: scale(1.2); }
 .incoming-body { position: absolute; inset: 0 0 32% 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 20px; }
-.incoming-body .avatar { box-shadow: 0 0 0 6px rgb(255 255 255 / 0.2); margin-bottom: 14px; animation: pulse 1.6s infinite; }
+.incoming-body .avatar { margin-bottom: 14px; }
 .incoming-body h2 { font-size: 1.8rem; font-weight: 800; }
 .incoming-body p { opacity: 0.85; }
 .incoming-actions { position: absolute; left: 0; right: 0; bottom: calc(60px + env(safe-area-inset-bottom)); display: flex; justify-content: space-around; padding: 0 30px; }

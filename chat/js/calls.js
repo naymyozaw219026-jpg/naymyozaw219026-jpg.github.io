@@ -594,7 +594,7 @@ function showCallScreen() {
 
 /**
  * Big picture = the other person's camera (when its frames arrive), otherwise their photo.
- * Small picture top right = my camera, while it is on.
+ * Small picture top right = my camera, while it is on (the switch-camera button at the bottom too).
  */
 function updateLayout(a) {
   if (active !== a) return;
@@ -639,6 +639,7 @@ function updateButtons() {
   speaker.classList.toggle("active", a.speakerOn);
   speaker.setAttribute("aria-label", t(a.speakerOn ? "speakerOff" : "speakerOn"));
   speaker.disabled = a.busy;
+  $("#btn-call-flip").disabled = a.busy;
 }
 
 function toggleMic() {
