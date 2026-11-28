@@ -4,7 +4,7 @@
 // phone's Back button, reloading, and links from notifications all work.
 import { sb, state, isConfigured, loadMe } from "./db.js";
 import { applyI18n, getLang, t } from "./i18n.js";
-import { $, $$, showScreen, toast, errorText } from "./ui.js";
+import { $, $$, showScreen, toast, errorText, overlayOpen } from "./ui.js";
 import * as auth from "./auth.js";
 import * as chats from "./chats.js";
 import * as contacts from "./contacts.js";
@@ -17,6 +17,7 @@ import { startRealtime, stopRealtime, onChange, onReconnect } from "./realtime.j
 import { startPresence, stopPresence } from "./presence.js";
 import { cleanupExpiredMedia } from "./media.js";
 import { playMessageSound } from "./sounds.js";
+import { watchForUpdates } from "./update.js";
 
 const TABS = ["chats", "calls", "contacts", "profile"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -175,11 +176,18 @@ function tidyAuthRedirect() {
   }
 }
 
+/** A new version must not reload the app now: a call, a half-written message, an open dialog, typing. */
+function appIsBusy() {
+  const typing = document.activeElement?.matches?.("input, textarea") && document.activeElement.value.trim() !== "";
+  return calls.inCall() || !$("#incoming-screen").hidden || $("#message-input").value.trim() !== "" || overlayOpen() || typing;
+}
+
 async function boot() {
   applyI18n();
   const textSize = localStorage.getItem("textSize");
   if (textSize) document.documentElement.dataset.textSize = textSize;
   push.registerServiceWorker();
+  watchForUpdates(appIsBusy);
 
   if (!isConfigured) {
     show("setup");

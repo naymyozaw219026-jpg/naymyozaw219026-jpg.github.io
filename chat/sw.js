@@ -1,6 +1,6 @@
 // Service worker: lets the app open without internet (shows the last version) and shows
 // notifications for new messages and calls when the app is closed.
-const CACHE = "fita-1.2.1";
+const CACHE = "fita-1.2.2";
 const SHELL = [
   "./",
   "index.html",
@@ -9,7 +9,7 @@ const SHELL = [
   "vendor/supabase.js",
   "js/app.js", "js/auth.js", "js/calllog.js", "js/calls.js", "js/chat.js", "js/chats.js", "js/config.js",
   "js/contacts.js", "js/db.js", "js/emoji.js", "js/i18n.js", "js/media.js", "js/presence.js", "js/profile.js",
-  "js/push.js", "js/realtime.js", "js/sounds.js", "js/ui.js",
+  "js/push.js", "js/realtime.js", "js/sounds.js", "js/ui.js", "js/update.js",
   "icons/icon-192.png", "icons/icon-96.png", "icons/badge-96.png", "icons/favicon-32.png",
 ];
 
@@ -30,15 +30,22 @@ self.addEventListener("activate", (event) => {
 
 // Network first (always the newest version when online), cache when offline.
 // Only this site's own files; Supabase requests go straight to the network.
+// "no-cache" = always ask the website whether a file changed (a quick "not modified" answer
+// when it didn't); without it the phone's web cache could keep an old copy for 10 minutes
+// after an update. "no-store" requests (the app's own version check) are not kept at all.
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  const keep = request.cache !== "no-store";
   event.respondWith((async () => {
     try {
-      const response = await fetch(request);
-      if (response.ok && response.type === "basic") {
+      const fresh = request.mode === "navigate"
+        ? new Request(request.url, { cache: "no-cache", credentials: "same-origin", redirect: "manual" })
+        : new Request(request, { cache: keep ? "no-cache" : "no-store" });
+      const response = await fetch(fresh);
+      if (keep && response.ok && response.type === "basic" && !response.redirected) {
         const copy = response.clone();
         caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
       }

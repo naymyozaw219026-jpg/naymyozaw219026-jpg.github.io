@@ -114,6 +114,11 @@ const overlayStack = [];   // close functions, newest last
 let ignorePops = 0;
 let popWaiters = [];
 
+/** Is a dialog, menu or photo viewer open right now? */
+export function overlayOpen() {
+  return overlayStack.length > 0;
+}
+
 export function trackOverlay(close) {
   history.pushState({ overlay: true }, "");
   overlayStack.push(close);

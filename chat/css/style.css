@@ -387,7 +387,10 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
   flex: none;
   user-select: none;
 }
-.avatar img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
+/* The photo exactly fills the circle, whatever its shape (a tall phone photo used to stretch into an
+   oval sticking out of the circle). Not overflow:hidden on .avatar: that would cut the online dot.
+   A tall photo is cut a little above its middle, where faces usually are. */
+.avatar img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; object-position: 50% 30%; display: block; }
 .avatar.sm { width: 40px; height: 40px; font-size: 1rem; }
 .avatar.lg { width: 96px; height: 96px; font-size: 2.2rem; }
 .avatar.xl { width: 120px; height: 120px; font-size: 2.8rem; }
