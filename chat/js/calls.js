@@ -165,11 +165,12 @@ async function acceptIncoming() {
   const ice = iceServers();   // meanwhile
   let stream;
   try {
-    stream = await getMedia(call.kind);
+    stream = await openMedia(call.kind);
   } catch (error) {
+    // not "declined": I wanted to answer — the caller sees "could not connect", I see why
     endPreview(job);
-    toast(mediaErrorText(error), 6000);
-    rpc("end_call", { p_call: call.id, reason: "decline" }).catch(() => {});
+    toast(mediaErrorText(error), 8000);
+    rpc("end_call", { p_call: call.id, reason: "failed" }).catch(() => {});
     return;
   }
   if (job.cancelled) {
@@ -233,7 +234,10 @@ export async function openFromLink(callId, action) {
   }
   hideIncoming();
   await showIncoming(call);
-  if (action === "answer") acceptIncoming();
+  if (action === "answer") {
+    await untilVisible(4000);
+    acceptIncoming();
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -260,10 +264,10 @@ export async function startCall(conversationId, kind) {
   const ice = iceServers();
   let stream;
   try {
-    stream = await getMedia(kind);
+    stream = await openMedia(kind);
   } catch (error) {
     endPreview(job);
-    return toast(mediaErrorText(error), 6000);
+    return toast(mediaErrorText(error), 8000);
   }
   if (job.cancelled) return stopStream(stream);
   let call;
@@ -1401,6 +1405,57 @@ const AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl:
 
 function videoConstraints(facing) {
   return { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
+}
+
+/** Resolves once the app is in front (or after ms): the camera is not given to a page still behind. */
+function untilVisible(ms) {
+  if (document.visibilityState === "visible") return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("focus", check);
+      setTimeout(resolve, 150);   // let the app settle in front
+    };
+    const check = () => document.visibilityState === "visible" && done();
+    const timer = setTimeout(done, ms);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("focus", check);
+  });
+}
+
+/**
+ * Camera + microphone for a call, as well as the phone allows right now:
+ * - the app only just came to the front (opened from the call notification): wait, then try again
+ * - a video call and the camera can't be had (busy in another app, e.g. a Messenger call): sound only
+ *   (the camera can be turned on later in the call)
+ * Throws only when even the microphone can't be had.
+ */
+async function openMedia(kind) {
+  await untilVisible(3000);
+  try {
+    return await getMedia(kind);
+  } catch (error) {
+    if (error?.name === "NotAllowedError" || error?.name === "AbortError" || error?.name === "NotReadableError") {
+      await untilVisible(2000);
+      await new Promise((resolve) => setTimeout(resolve, 1200));   // a moment for the phone to hand over the camera
+      try {
+        return await getMedia(kind);
+      } catch {
+        // go on below
+      }
+    }
+    if (kind === "video" && error?.name !== "NotAllowedError") {
+      try {
+        const sound = await getMedia("audio");
+        toast(t("cameraBusyAudioOnly"), 6000);
+        return sound;
+      } catch {
+        // no microphone either
+      }
+    }
+    throw error;
+  }
 }
 
 function getMedia(kind) {

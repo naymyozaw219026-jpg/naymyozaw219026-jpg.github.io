@@ -138,7 +138,8 @@ const STRINGS = {
     errUsernameMismatch: "Username မကိုက်ပါ။ အကောင့် မဖျက်ရသေးပါ။",
     errMediaDenied: "Camera/Microphone ခွင့်ပြုချက် မရပါ။ Browser settings မှာ ခွင့်ပြုပေးပါ။",
     errNoDevice: "Camera သို့မဟုတ် microphone မတွေ့ပါ။",
-    errDeviceBusy: "Camera/Microphone ကို တခြား app က သုံးနေပါတယ်။",
+    errDeviceBusy: "Camera/Microphone ကို တခြား app က သုံးနေပါတယ် (ဥပမာ Messenger call)။ အဲဒီ app ကို ပိတ်ပြီး ပြန်ကြိုးစားပါ။",
+    cameraBusyAudioOnly: "Camera ဖွင့်လို့ မရလို့ အသံနဲ့ ကိုင်လိုက်ပါတယ် — camera ကို နောက်မှ ဖွင့်လို့ရပါတယ်",
     errNoCallSupport: "ဒီ browser က call ကို မထောက်ပံ့ပါ။ Chrome အသစ်ကို သုံးပါ။",
 
     // tabs & lists
@@ -579,7 +580,8 @@ const STRINGS = {
     errUsernameMismatch: "The username does not match. The account was not deleted.",
     errMediaDenied: "Camera/microphone permission was refused. Allow it in the browser settings.",
     errNoDevice: "No camera or microphone found.",
-    errDeviceBusy: "The camera/microphone is being used by another app.",
+    errDeviceBusy: "The camera/microphone is being used by another app (e.g. a Messenger call). Close it and try again.",
+    cameraBusyAudioOnly: "The camera couldn't be opened, so the call started with sound only — you can turn the camera on later",
     errNoCallSupport: "This browser cannot make calls. Use an up-to-date Chrome.",
 
     chats: "Chats",
