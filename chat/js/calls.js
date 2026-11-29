@@ -3,7 +3,7 @@
 // or through the TURN relay when a direct connection is impossible.
 import { sb, state, rpc, API_URL, apiUrl } from "./db.js";
 import { CONFIG } from "./config.js";
-import { $, avatar, personOf, toast, errorText, formatDuration, setIcon, trackOverlay, untrackOverlay, retrackOverlay, confirmDialog, resetZoom } from "./ui.js";
+import { $, avatar, personOf, toast, errorText, formatDuration, setIcon, trackOverlay, untrackOverlay, retrackOverlay, confirmDialog, alertDialog, resetZoom } from "./ui.js";
 import { measureViewport } from "./viewport.js";
 import { t } from "./i18n.js";
 import { getConversation, loadChats } from "./chats.js";
@@ -41,6 +41,7 @@ export function initCalls() {
   $("#btn-call-minimize").addEventListener("click", minimizeCall);
   $("#call-bar").addEventListener("click", restoreCall);
   initPipDrag();
+  document.addEventListener("visibilitychange", onAppVisibility);
   $("#btn-accept").addEventListener("click", () => acceptIncoming());
   $("#btn-decline").addEventListener("click", () => declineIncoming());
   window.addEventListener("pagehide", endOnUnload);
@@ -323,7 +324,7 @@ function newCall(call, role, other, stream) {
     timer: null, ringTimeout: null, startedAt: 0, facing: "user", micOn: true,
     camOn: stream.getVideoTracks().length > 0,
     ended: false, wakeLock: null, restartTimer: null, restarted: 0, connectTimer: null, qualityTimer: null, weak: false,
-    remoteCam: false, remoteCamSeen: false, remoteCamOff: false, videoStalled: false, videoWatch: null, audioSender: null, routes: null, speakerOn: false, busy: false,
+    remoteCam: false, remoteCamSeen: false, remoteCamOff: false, videoStalled: false, away: false, remoteAway: false, videoWatch: null, audioSender: null, routes: null, speakerOn: false, busy: false,
     pollTimer: null, slowTimer: null, lastSignal: 0, savedAt: 0,
   };
 }
@@ -437,7 +438,7 @@ function watchRemoteVideo(a) {
     }
     const since = Date.now() - lastFrameAt;
     let on = false, stalled = false;
-    if (a.remoteCamOff) on = false;                          // they turned their camera off (they told us)
+    if (a.remoteCamOff || a.remoteAway) on = false;          // camera off / they left the app (they told us)
     else if (since < 2000) on = true;
     else if (a.remoteCam && since < 12000) on = stalled = true;   // weak line: keep their last picture a while
     if ((on !== a.remoteCam || stalled !== a.videoStalled) && active === a) {
@@ -453,13 +454,14 @@ function watchRemoteVideo(a) {
 /** Tell the other phone whether my camera is on (so a weak line isn't mistaken for "camera off"). */
 function sendCameraState(a) {
   if (active !== a || !a.channel || a.channel.state !== "joined") return;
-  a.channel.send({ type: "broadcast", event: "camera", payload: { on: a.camOn } }).catch?.(() => {});
+  a.channel.send({ type: "broadcast", event: "camera", payload: { on: a.camOn, away: Boolean(a.away) } }).catch?.(() => {});
 }
 
 function onRemoteCamera(a, payload) {
   if (active !== a || typeof payload?.on !== "boolean") return;
   a.remoteCamOff = !payload.on;
-  if (a.remoteCamOff && a.remoteCam) {
+  a.remoteAway = Boolean(payload.away);
+  if ((a.remoteCamOff || a.remoteAway) && a.remoteCam) {
     a.remoteCam = false;
     a.videoStalled = false;
     updateLayout(a);
@@ -687,6 +689,7 @@ function refreshStatus(a) {
   if (active !== a || !a.startedAt) return;   // before that the steps say what happens (Calling…, Connecting…)
   const connection = a.pc?.connectionState;
   setStatus(connection === "disconnected" || connection === "failed" ? t("reconnecting")
+    : a.remoteAway ? t("theyLeftApp", { name: a.other.name })
     : a.videoStalled ? t("videoPaused")
     : a.weak ? t("weakConnection")
     : a.remoteCamOff && a.remoteCamSeen ? t("theirCameraOff")
@@ -783,6 +786,7 @@ function finish(message) {
   clearInterval(a.qualityTimer);
   forgetCall();
   syncBackGuard();
+  hideTalkingNotice();
   stopStream(a.local);
   try {
     a.pc?.close();
@@ -926,6 +930,91 @@ function onBackDuringCall() {
   const page = (location.hash || "#/chats").slice(2).split("/")[0];
   if (page !== "chats") location.replace("#/chats");
   else toast(t("stillInCall"), 3500);
+}
+
+// --- leaving the app (Home button) during a call ---
+// Chrome pauses the camera of a web app while it is in the background (the sound keeps going —
+// checked on the user's phone 2026-11-29; a native app like Messenger can keep the camera, a web
+// app can't). So: the other phone is told ("… left the app — you can still hear them"), a
+// notification here leads back with one tap, and on return the camera (and the microphone, should
+// Android have closed it) is opened again. The first time, a tip points to ←.
+
+function onAppVisibility() {
+  const a = active;
+  if (!a || a.ended) return;
+  a.away = document.visibilityState === "hidden";
+  sendCameraState(a);
+  if (a.away) {
+    showTalkingNotice(a);
+  } else {
+    hideTalkingNotice();
+    recoverMedia(a);
+    if (!localStorage.getItem("tipMinimize")) {
+      localStorage.setItem("tipMinimize", "1");
+      setTimeout(() => {
+        if (active === a) alertDialog({ title: t("tipMinimizeTitle"), text: t("tipMinimizeText") });
+      }, 700);
+    }
+  }
+}
+
+async function showTalkingNotice(a) {
+  try {
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    const registration = await navigator.serviceWorker?.getRegistration();
+    // tag "talking" (not "call-…": the Android app would ring for that)
+    await registration?.showNotification(t("talkingTitle", { name: a.other.name }), {
+      body: t("talkingBody"), tag: "talking", silent: true, renotify: false, requireInteraction: true,
+      icon: "icons/icon-192.png", badge: "icons/badge-96.png", data: { url: location.hash || "#/chats" },
+    });
+  } catch {
+    // no notification: the app is still one tap away in the recent apps
+  }
+}
+
+async function hideTalkingNotice() {
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    (await registration?.getNotifications({ tag: "talking" }))?.forEach((n) => n.close());
+  } catch {
+    // nothing shown
+  }
+}
+
+/** Back in the app: open the microphone / camera again where Android closed them. */
+function recoverMedia(a) {
+  const ended = (track) => !track || track.readyState === "ended";
+  const mic = a.local.getAudioTracks()[0];
+  const cam = a.local.getVideoTracks()[0];
+  if (!ended(mic) && !(a.camOn && ended(cam))) return;   // only paused: they come back by themselves
+  exclusive(a, async () => {
+    if (ended(a.local.getAudioTracks()[0])) {
+      const old = a.local.getAudioTracks()[0];
+      const target = a.routes ? (a.speakerOn ? a.routes.speaker : a.routes.headset ? "default" : a.routes.earpiece) : null;
+      let stream = target ? await navigator.mediaDevices.getUserMedia({ audio: { ...AUDIO, deviceId: { exact: target } } }).catch(() => null) : null;
+      if (!stream) stream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO }).catch(() => null);
+      const track = stream?.getAudioTracks()[0];
+      if (!track) return toast(t("errDeviceBusy"));
+      if (active !== a) return track.stop();
+      if (old) a.local.removeTrack(old);
+      track.enabled = a.micOn;
+      a.local.addTrack(track);
+      await a.audioSender?.replaceTrack(track);
+    }
+    if (a.camOn && ended(a.local.getVideoTracks()[0])) {
+      const old = a.local.getVideoTracks()[0];
+      const stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints(a.facing) }).catch(() => null);
+      const track = stream?.getVideoTracks()[0];
+      if (!track) return;
+      if (active !== a || !a.camOn) return track.stop();
+      if (old) a.local.removeTrack(old);
+      a.local.addTrack(track);
+      await videoSender(a)?.replaceTrack(track);
+      $("#local-video").srcObject = a.local;
+      $("#local-video").play?.().catch(() => {});
+      tuneSenders(a);
+    }
+  });
 }
 
 // --- minimized call: the app can be used while talking; a green bar at the top leads back ---
