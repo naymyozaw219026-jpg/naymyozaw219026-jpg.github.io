@@ -1,7 +1,7 @@
 // Log in, create account, Google sign-in, "forgot password", and picking a username (Google accounts).
-import { sb, state, rpc, loadMe, usernameToEmail } from "./db.js";
+import { sb, state, rpc, loadMe, usernameToEmail, checkRoute } from "./db.js";
 import { CONFIG } from "./config.js";
-import { $, $$, el, errorText, initPasswordEyes, alertDialog, setBusy, toast } from "./ui.js";
+import { $, $$, el, errorText, initPasswordEyes, alertDialog, setBusy, toast, isNetworkError } from "./ui.js";
 import { t } from "./i18n.js";
 import { uploadAvatar } from "./media.js";
 import { canInstall, installApp, isStandalone } from "./push.js";
@@ -71,10 +71,12 @@ function askForCode(form) {
 
 export function showLogin() {
   $("#login-form .form-error").textContent = "";
+  restoreRetryForm("login-form");
 }
 
 export function showSignup() {
   $("#signup-form .form-error").textContent = "";
+  restoreRetryForm("signup-form");
   refreshSignupCode();
 }
 
@@ -83,6 +85,40 @@ export function showUsernameScreen() {
   form.querySelector(".form-error").textContent = "";
   if (!form.displayName.value) form.displayName.value = state.me?.display_name || "";
   refreshSignupCode();
+}
+
+/**
+ * "No internet" on the way used now: maybe that way is blocked here (Myanmar) — try the other one.
+ * True when the page reloads on the other way; what was typed (not the password) comes back then.
+ */
+async function tryOtherWay(form) {
+  if (!navigator.onLine) return false;
+  const values = {};
+  for (const input of form.querySelectorAll("input[name]")) {
+    if (input.type !== "password" && input.type !== "file" && input.value) values[input.name] = input.value;
+  }
+  sessionStorage.setItem("retryForm", JSON.stringify({ id: form.id, values }));
+  const reloading = await checkRoute({ afterFailure: true });
+  if (!reloading) sessionStorage.removeItem("retryForm");
+  return reloading;
+}
+
+/** After the switch: fill the form in again and say why (once). */
+function restoreRetryForm(formId) {
+  let saved = null;
+  try {
+    saved = JSON.parse(sessionStorage.getItem("retryForm") || "null");
+  } catch {
+    // unreadable: nothing to restore
+  }
+  if (!saved || saved.id !== formId) return;
+  sessionStorage.removeItem("retryForm");
+  const form = document.getElementById(formId);
+  for (const [name, value] of Object.entries(saved.values || {})) {
+    if (form.elements[name] && form.elements[name].type !== "password") form.elements[name].value = value;
+  }
+  toast(t("retryOtherWay"), 7000);
+  form.querySelector('input[type="password"]')?.focus();
 }
 
 // --- log in ---
@@ -103,11 +139,13 @@ async function login(event) {
     const { error } = await sb.auth.signInWithPassword({ email: usernameToEmail(username), password });
     if (error) {
       const wrong = error.code === "invalid_credentials" || /invalid login/i.test(error.message);
+      if (!wrong && isNetworkError(error) && await tryOtherWay(form)) return;
       return fail(wrong ? t("errLogin") : authErrorText(error));
     }
     form.password.value = "";
     // app.js (onAuthStateChange) opens the chat list.
   } catch (error) {
+    if (isNetworkError(error) && await tryOtherWay(form)) return;
     fail(errorText(error));
   } finally {
     setBusy(button, false);
@@ -169,6 +207,7 @@ async function signup(event) {
     });
     if (error) {
       if (/database error/i.test(error.message || "")) askForCode(form);   // most likely the code
+      if (isNetworkError(error) && await tryOtherWay(form)) return;
       return fail(authErrorText(error));
     }
     // With "Confirm email" switched on, Supabase creates the user but gives no session.

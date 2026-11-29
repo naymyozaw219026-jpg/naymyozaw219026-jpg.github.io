@@ -7,6 +7,15 @@ export const isConfigured =
 // The way to Supabase: "direct", or through the bridge (a Cloudflare Worker, proxy/worker.js) on
 // phones that can't reach supabase.co — some Myanmar internet providers block it (MYANMAR-PLAN.md).
 // checkRoute() finds out and remembers it on this phone.
+// A phone set to Myanmar time starts on the bridge (no waiting for a blocked address first).
+const IN_MYANMAR = (() => {
+  try {
+    return ["Asia/Yangon", "Asia/Rangoon"].includes(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  } catch {
+    return false;
+  }
+})();
+if (CONFIG.BRIDGE_URL && IN_MYANMAR && localStorage.getItem("apiRoute") === null) localStorage.setItem("apiRoute", "bridge");
 const useBridge = Boolean(CONFIG.BRIDGE_URL) && localStorage.getItem("apiRoute") === "bridge";
 export const API_URL = useBridge ? CONFIG.BRIDGE_URL : CONFIG.SUPABASE_URL;
 
@@ -35,13 +44,13 @@ export function directUrl(url) {
   return url && CONFIG.BRIDGE_URL && url.startsWith(CONFIG.BRIDGE_URL) ? CONFIG.SUPABASE_URL + url.slice(CONFIG.BRIDGE_URL.length) : url;
 }
 
-/** true when the server answers at all (any HTTP status); false when blocked, offline or too slow. */
+/** true when the server really answers (its health check says OK); false when blocked, offline or too slow. */
 async function reachable(base) {
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), 5000);
   try {
-    await fetch(`${base}/auth/v1/health`, { headers: { apikey: CONFIG.SUPABASE_KEY }, cache: "no-store", signal: stop.signal });
-    return true;
+    const res = await fetch(`${base}/auth/v1/health`, { headers: { apikey: CONFIG.SUPABASE_KEY }, cache: "no-store", signal: stop.signal });
+    return res.ok;
   } catch {
     return false;
   } finally {
@@ -49,22 +58,38 @@ async function reachable(base) {
   }
 }
 
+/** Use the other way from now on: the page reloads (at most once per way and session — never a loop). */
+function switchRoute(route) {
+  localStorage.setItem("apiRoute", route);
+  const key = `routeSwitched:${route}`;
+  if (sessionStorage.getItem(key)) return false;
+  sessionStorage.setItem(key, "1");
+  location.reload();
+  return true;
+}
+
 /**
- * Can this phone reach Supabase directly? If not, but the bridge answers, switch to the bridge
- * (the page reloads once). When the direct way works again, switch back (from the next start).
+ * Which way this phone reaches Supabase: directly, or through the bridge (Myanmar).
+ * Once a phone needed the bridge it stays on it. (It used to go back to "direct" whenever supabase.co
+ * answered one quick check — in Myanmar it does now and then while real requests still fail — so the
+ * next start showed "No internet", and switching back was allowed only once per session: stuck until
+ * the app was closed. Seen 2026-11-29.) Back to direct only when the bridge itself can't be reached.
+ * afterFailure: a request just failed on the current way — look again now (a login showing
+ * "No internet" then moves to the bridge and the page reloads). Returns true when the page reloads.
  */
-export async function checkRoute() {
-  if (!isConfigured || !CONFIG.BRIDGE_URL) return;
-  if (await reachable(CONFIG.SUPABASE_URL)) {
+export async function checkRoute({ afterFailure = false } = {}) {
+  if (!isConfigured || !CONFIG.BRIDGE_URL) return false;
+  if (useBridge) {
+    if (await reachable(CONFIG.BRIDGE_URL)) return false;
+    return (await reachable(CONFIG.SUPABASE_URL)) ? switchRoute("direct") : false;
+  }
+  if (!afterFailure && await reachable(CONFIG.SUPABASE_URL)) {
     localStorage.setItem("apiRoute", "direct");
-    return;
+    return false;
   }
-  if (useBridge || !(await reachable(CONFIG.BRIDGE_URL))) return;   // already on the bridge, or simply offline
-  localStorage.setItem("apiRoute", "bridge");
-  if (!sessionStorage.getItem("routeSwitched")) {
-    sessionStorage.setItem("routeSwitched", "1");
-    location.reload();
-  }
+  // blocked (or a real request just failed although a quick check may pass): the bridge, if it answers
+  if (await reachable(CONFIG.BRIDGE_URL)) return switchRoute("bridge");
+  return false;
 }
 
 /** The phone has not found its way yet (first start): boot waits for checkRoute() then. */
