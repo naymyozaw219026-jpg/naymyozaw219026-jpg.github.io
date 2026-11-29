@@ -81,6 +81,9 @@ export async function checkRoute({ afterFailure = false } = {}) {
   if (!isConfigured || !CONFIG.BRIDGE_URL) return false;
   if (useBridge) {
     if (await reachable(CONFIG.BRIDGE_URL)) return false;
+    // a phone in Myanmar stays on the bridge even when it doesn't answer at once (a slow moment):
+    // supabase.co answering a quick check there means nothing — real requests still fail
+    if (IN_MYANMAR) return false;
     return (await reachable(CONFIG.SUPABASE_URL)) ? switchRoute("direct") : false;
   }
   if (!afterFailure && await reachable(CONFIG.SUPABASE_URL)) {

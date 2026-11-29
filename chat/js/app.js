@@ -22,6 +22,7 @@ import { playMessageSound } from "./sounds.js";
 import { watchForUpdates } from "./update.js";
 import { initNetwork, onBackOnline } from "./network.js";
 import { initViewport } from "./viewport.js";
+import { askOnFirstEntry } from "./permissions.js";
 
 const TABS = ["chats", "calls", "contacts", "profile"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -147,9 +148,31 @@ async function setSession(session) {
     await sb.auth.signOut();
     return;
   }
+  // opened from a call notification: the call (and its own camera question) comes first
+  const fromCall = location.hash.startsWith("#/call/");
   startServices();
   route();
   showIntro();
+  askMediaOnce(fromCall ? 8000 : 1500);
+}
+
+/**
+ * The first time someone is in the app: ask for the camera + microphone once, so a call can be
+ * answered at once later (permissions.js — never again after that). Not on top of a call, a ringing
+ * phone or another dialog (the welcome / what's new comes first): it waits for a calm moment.
+ */
+let mediaAskTimer = 0;
+function askMediaOnce(wait, tries = 0) {
+  clearTimeout(mediaAskTimer);
+  if (localStorage.getItem("mediaAsked") || tries > 40) return;   // not now: again next time the app opens
+  mediaAskTimer = setTimeout(() => {
+    if (!state.me) return;
+    if (appIsBusy() || document.visibilityState !== "visible") {
+      askMediaOnce(3000, tries + 1);
+      return;
+    }
+    askOnFirstEntry().catch(() => {});
+  }, wait);
 }
 
 /** Once: a welcome with 3 tips right after signing up; otherwise, after an update, what's new. */

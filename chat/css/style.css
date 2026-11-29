@@ -1041,6 +1041,9 @@ html.is-offline.call-minimized .screen { top: calc(76px + env(safe-area-inset-to
 .incoming-bg.blur-photo { background-size: cover; background-position: center; filter: blur(30px) brightness(0.5); transform: scale(1.2); }
 .incoming-body { position: absolute; inset: 0 0 40% 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 20px; }
 .incoming-body .avatar { margin-bottom: 14px; }
+.incoming-help { margin-top: 12px; max-width: 92%; padding: 9px 14px; border: 0; border-radius: 14px; background: rgb(239 68 68 / 0.92);
+  color: #fff; font-weight: 600; font-size: 0.9rem; line-height: 1.35; box-shadow: 0 6px 18px rgb(0 0 0 / 0.25); }
+.incoming-help[hidden] { display: none; }
 .incoming-body h2 { font-size: 1.8rem; font-weight: 800; }
 .incoming-body p { opacity: 0.85; }
 .incoming-actions { position: absolute; left: 0; right: 0; bottom: calc(60px + env(safe-area-inset-bottom)); display: flex; justify-content: space-around; padding: 0 30px; }

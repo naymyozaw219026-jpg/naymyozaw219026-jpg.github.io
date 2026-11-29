@@ -5,6 +5,7 @@ import { sb, state, rpc, API_URL, apiUrl } from "./db.js";
 import { CONFIG } from "./config.js";
 import { $, avatar, personOf, toast, errorText, formatDuration, setIcon, trackOverlay, untrackOverlay, retrackOverlay, confirmDialog, alertDialog, resetZoom } from "./ui.js";
 import { measureViewport } from "./viewport.js";
+import { isPermissionError, mediaPermission, showMediaHelp, updateIncomingWarning } from "./permissions.js";
 import { t } from "./i18n.js";
 import { getConversation, loadChats } from "./chats.js";
 import { notifyCall, notifyCallEnded } from "./push.js";
@@ -43,6 +44,7 @@ export function initCalls() {
   initPipDrag();
   document.addEventListener("visibilitychange", onAppVisibility);
   $("#btn-accept").addEventListener("click", () => acceptIncoming());
+  $("#incoming-media-help").addEventListener("click", () => showMediaHelp());
   $("#btn-decline").addEventListener("click", () => declineIncoming());
   window.addEventListener("pagehide", endOnUnload);
 }
@@ -136,7 +138,9 @@ async function showIncoming(call) {
   $("#incoming-kind").textContent = call.kind === "video" ? t("incomingVideoCall") : t("incomingVoiceCall");
   setBackdrop($("#incoming-bg"), other.url);
   resetZoom();
+  $("#toast").hidden = true;   // an old message (about an earlier call) doesn't belong on a ringing call
   $("#incoming-screen").hidden = false;
+  updateIncomingWarning();   // camera/microphone blocked on this phone: say so before "Accept"
   syncBackGuard();
   startRingtone();
   const left = 60000 - (Date.now() - Date.parse(call.created_at));
@@ -169,7 +173,8 @@ async function acceptIncoming() {
   } catch (error) {
     // not "declined": I wanted to answer — the caller sees "could not connect", I see why
     endPreview(job);
-    toast(mediaErrorText(error), 8000);
+    if (isPermissionError(error)) showMediaHelp();
+    else toast(mediaErrorText(error), 8000);
     rpc("end_call", { p_call: call.id, reason: "failed" }).catch(() => {});
     return;
   }
@@ -267,6 +272,7 @@ export async function startCall(conversationId, kind) {
     stream = await openMedia(kind);
   } catch (error) {
     endPreview(job);
+    if (isPermissionError(error)) return showMediaHelp();
     return toast(mediaErrorText(error), 8000);
   }
   if (job.cancelled) return stopStream(stream);
@@ -1260,6 +1266,7 @@ async function cameraOn(a) {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints(a.facing) });
   } catch (error) {
+    if (isPermissionError(error)) return showMediaHelp();
     return toast(mediaErrorText(error));
   }
   if (active !== a) return stopStream(stream);
@@ -1436,7 +1443,11 @@ async function openMedia(kind) {
   try {
     return await getMedia(kind);
   } catch (error) {
-    if (error?.name === "NotAllowedError" || error?.name === "AbortError" || error?.name === "NotReadableError") {
+    // "not allowed": what does the phone say now? Never ask the person again right after a "no" or
+    // a closed question — Chrome blocks a site by itself after the question was closed 3 times
+    const allowed = isPermissionError(error) ? await mediaPermission() : null;
+    const askAgain = !isPermissionError(error) || allowed === "granted";
+    if (askAgain && (error?.name === "NotAllowedError" || error?.name === "AbortError" || error?.name === "NotReadableError")) {
       await untilVisible(2000);
       await new Promise((resolve) => setTimeout(resolve, 1200));   // a moment for the phone to hand over the camera
       try {
@@ -1445,10 +1456,11 @@ async function openMedia(kind) {
         // go on below
       }
     }
-    if (kind === "video" && error?.name !== "NotAllowedError") {
+    if (kind === "video" && (askAgain || allowed === "camera-denied")) {
+      // the camera is busy or not allowed, the microphone may still be: answer with sound
       try {
         const sound = await getMedia("audio");
-        toast(t("cameraBusyAudioOnly"), 6000);
+        toast(isPermissionError(error) ? t("cameraBlockedAudioOnly") : t("cameraBusyAudioOnly"), 6000);
         return sound;
       } catch {
         // no microphone either

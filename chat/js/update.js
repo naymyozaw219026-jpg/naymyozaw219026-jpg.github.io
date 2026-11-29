@@ -6,6 +6,11 @@
 import { CONFIG } from "./config.js";
 
 const CHECK_EVERY = 30 * 60 * 1000;   // also while the app stays open
+// Back in the app after a quick look elsewhere (a notification, another app): no reload in front of
+// the person — it looked like "the app keeps closing" (Myanmar, 2026-11-29). After a longer break,
+// coming back is like opening the app, and a reload then is fine.
+const AWAY_LONG = 3 * 60 * 1000;
+let hiddenAt = 0;
 let isBusy = () => false;
 let newer = null;                     // the newer version, once one is found
 
@@ -13,8 +18,12 @@ export function watchForUpdates(busy) {
   isBusy = busy;
   check(true);
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") check(true);
-    else if (newer) reloadIfFree();   // in the background: nobody sees the reload
+    if (document.visibilityState === "visible") {
+      check(hiddenAt > 0 && Date.now() - hiddenAt >= AWAY_LONG);
+    } else {
+      hiddenAt = Date.now();
+      if (newer) reloadIfFree();   // in the background: nobody sees the reload
+    }
   });
   setInterval(() => {
     if (document.visibilityState === "visible") check(false);
