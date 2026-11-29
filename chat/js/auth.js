@@ -9,7 +9,7 @@ import { canInstall, installApp, isStandalone } from "./push.js";
 const USERNAME = /^[a-z0-9_]{3,20}$/;
 const PHONE = /^[0-9+() -]{0,20}$/;
 let signupPhoto = null;   // File chosen on the sign-up page
-let codeRequired = false;
+let codeRequired = true;   // until the server says otherwise (see refreshSignupCode)
 
 export function initAuth() {
   initPasswordEyes($("#screen-login"));
@@ -47,13 +47,26 @@ function initInstallLink() {
   });
 }
 
-async function refreshSignupCode() {
+/**
+ * The sign-up code box shows unless the server says no code is needed. (It used to show only after
+ * the server said "needed": when that question failed on a weak line, the box stayed hidden and the
+ * sign-up could never work — a new phone in Myanmar, 2026-11-29.) No answer: keep it, ask again.
+ */
+async function refreshSignupCode(tries = 3) {
   try {
     codeRequired = Boolean(await rpc("signup_code_required"));
   } catch {
-    codeRequired = false;
+    codeRequired = true;
+    if (tries > 1) setTimeout(() => refreshSignupCode(tries - 1), 3000);
   }
   $$("[data-signup-code]").forEach((field) => (field.hidden = !codeRequired));
+}
+
+/** The server refused the code: make sure the box is there and point to it. */
+function askForCode(form) {
+  codeRequired = true;
+  $$("[data-signup-code]").forEach((field) => (field.hidden = false));
+  form.signupCode.focus();
 }
 
 export function showLogin() {
@@ -140,14 +153,24 @@ async function signup(event) {
   setBusy(button, true);
   try {
     if (!(await rpc("username_available", { name: username }))) return fail(t("errUsernameTaken"));
-    if (codeRequired && !(await rpc("signup_code_valid", { code }))) return fail(t("errSignupCode"));
+    if (codeRequired && !code) {
+      askForCode(form);
+      return fail(t("errSignupCodeEmpty"));
+    }
+    if (codeRequired && !(await rpc("signup_code_valid", { code }))) {
+      askForCode(form);
+      return fail(t("errSignupCode"));
+    }
 
     const { data, error } = await sb.auth.signUp({
       email: usernameToEmail(username),
       password,
       options: { data: { username, display_name: displayName, phone, signup_code: code } },
     });
-    if (error) return fail(authErrorText(error));
+    if (error) {
+      if (/database error/i.test(error.message || "")) askForCode(form);   // most likely the code
+      return fail(authErrorText(error));
+    }
     // With "Confirm email" switched on, Supabase creates the user but gives no session.
     if (!data.session) return fail(t("errConfirmEmail"));
     localStorage.setItem("showTips", "1");   // a new person: a short welcome with 3 tips (app.js)
@@ -224,7 +247,10 @@ async function completeProfile(event) {
   } catch (error) {
     const message = error.message || "";
     if (/taken/i.test(message)) fail(t("errUsernameTaken"));
-    else if (/sign-up code/i.test(message)) fail(t("errSignupCode"));
+    else if (/sign-up code/i.test(message)) {
+      askForCode(form);
+      fail(t("errSignupCode"));
+    }
     else if (/invalid username/i.test(message)) fail(t("errUsername"));
     else fail(errorText(error));
   } finally {
