@@ -118,9 +118,19 @@ export function personOf(row, prefix = "") {
 // Opening an overlay adds a history entry for the same address; Back removes it and closes
 // the overlay instead of leaving the page. Closing it with a button removes that entry again.
 
-const overlayStack = [];   // close functions, newest last
+// A call can keep going while the app is used (minimized): pages then open on top of its entry.
+// So each overlay remembers its place in the history (Navigation API, where the browser has it)
+// and Back closes only the overlays whose entry it left.
+
+const overlayStack = [];   // { close, at } newest last; at = history position, or null if unknown
 let ignorePops = 0;
 let popWaiters = [];
+const historyPosition = () => window.navigation?.currentEntry?.index ?? null;
+
+function findOverlay(close) {
+  for (let i = overlayStack.length - 1; i >= 0; i--) if (overlayStack[i].close === close) return i;
+  return -1;
+}
 
 /** Is a dialog, menu or photo viewer open right now? */
 export function overlayOpen() {
@@ -129,19 +139,32 @@ export function overlayOpen() {
 
 export function trackOverlay(close) {
   history.pushState({ overlay: true }, "");
-  overlayStack.push(close);
+  overlayStack.push({ close, at: historyPosition() });
 }
 
 /** Call when the overlay was closed by the app (not by Back). Resolves once history is tidy. */
 export function untrackOverlay(close) {
-  const index = overlayStack.lastIndexOf(close);
+  const index = findOverlay(close);
   if (index === -1) return Promise.resolve();
-  overlayStack.splice(index, 1);
+  const [entry] = overlayStack.splice(index, 1);
+  // pages were opened on top of its entry since: going back now would leave the page shown,
+  // so the (harmless) entry stays where it is
+  if (entry.at != null && historyPosition() !== entry.at) return Promise.resolve();
   ignorePops++;
   return new Promise((resolve) => {
     popWaiters.push(resolve);
     history.back();
   });
+}
+
+/** The overlay comes back on top: if pages were opened over its entry, it gets a new one here. */
+export function retrackOverlay(close) {
+  const index = findOverlay(close);
+  if (index === -1) return trackOverlay(close);
+  const at = overlayStack[index].at;
+  if (at == null || at === historyPosition()) return;
+  overlayStack.splice(index, 1);
+  trackOverlay(close);
 }
 
 window.addEventListener("popstate", () => {
@@ -152,9 +175,29 @@ window.addEventListener("popstate", () => {
     waiters.forEach((resolve) => resolve());
     return;
   }
-  const close = overlayStack.pop();
-  if (close) close(true);
+  if (historyPosition() == null) {
+    overlayStack.pop()?.close(true);
+    return;
+  }
+  // close every overlay whose history entry Back just left (newest first; a close may add a new
+  // entry — the call keeps its place — so the position is read again each time)
+  while (overlayStack.length && overlayStack[overlayStack.length - 1].at > historyPosition()) overlayStack.pop().close(true);
 });
+
+/**
+ * Back to normal size if the page got zoomed anyway: a zoomed page pushed the call buttons off the
+ * screen (test call 2026-11-29). Android never zooms the page (maximum-scale=1 in index.html), but
+ * iPhones ignore that; briefly limiting the zoom to 1 makes Safari zoom out, then it is allowed again.
+ */
+export function resetZoom() {
+  const vv = window.visualViewport;
+  const meta = document.querySelector('meta[name="viewport"]');
+  if (!vv || !meta || vv.scale <= 1.01) return;
+  const original = meta.getAttribute("content");
+  if (/maximum-scale/.test(original)) return;
+  meta.setAttribute("content", `${original}, maximum-scale=1`);
+  setTimeout(() => meta.setAttribute("content", original), 400);
+}
 
 // --- dialogs (instead of the browser's plain confirm/prompt) ---
 

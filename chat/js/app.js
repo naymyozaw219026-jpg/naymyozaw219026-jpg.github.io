@@ -20,6 +20,7 @@ import { cleanupExpiredMedia } from "./media.js";
 import { playMessageSound } from "./sounds.js";
 import { watchForUpdates } from "./update.js";
 import { initNetwork, onBackOnline } from "./network.js";
+import { initViewport } from "./viewport.js";
 
 const TABS = ["chats", "calls", "contacts", "profile"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -201,6 +202,7 @@ function appIsBusy() {
 }
 
 async function boot() {
+  initViewport();
   applyI18n();
   const textSize = localStorage.getItem("textSize");
   if (textSize) document.documentElement.dataset.textSize = textSize;

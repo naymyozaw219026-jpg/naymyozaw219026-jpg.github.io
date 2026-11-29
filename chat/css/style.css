@@ -115,6 +115,16 @@ a { color: inherit; text-decoration: none; }
 }
 
 .screen { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+/* Android: exactly the visible height, measured by js/viewport.js (100dvh was sometimes ~56px too
+   tall in the installed app: the message box and call buttons hid under the phone's button bar),
+   and the page itself never scrolls — only the lists inside it. */
+html.fit-height, html.fit-height body { overflow: hidden; }
+html.fit-height #app { height: var(--app-h); }
+/* No page zoom with two fingers on the app's screens (a zoomed page pushed the call buttons off the
+   screen). index.html allows no zoom either (maximum-scale=1); this covers iPhones, which ignore that.
+   Photos zoom by themselves in the viewer. */
+.screen, .sheet-backdrop, .dialog-backdrop { touch-action: pan-x pan-y; }
+.call-screen, .incoming-screen { touch-action: none; }
 .tab-screen { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
 .center-screen { align-items: center; justify-content: center; padding: 24px; }
 .scroll-area { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 24px; }
@@ -901,6 +911,10 @@ html.is-offline .screen { top: calc(32px + env(safe-area-inset-top)); }
 .call-screen.has-video .call-backdrop { display: none; }
 .call-top { position: absolute; top: 0; left: 0; right: 0; padding: calc(18px + env(safe-area-inset-top)) 20px 0; text-align: center; z-index: 2; }
 .call-timer { font-weight: 700; font-size: 1.05rem; text-shadow: 0 1px 4px rgb(0 0 0 / 0.5); font-variant-numeric: tabular-nums; }
+.call-note { display: none; position: absolute; left: 0; right: 0; bottom: calc(132px + env(safe-area-inset-bottom)); z-index: 4;
+  width: max-content; max-width: calc(100% - 40px); margin: 0 auto; padding: 6px 16px; border-radius: 999px;
+  background: rgb(0 0 0 / 0.55); font-size: 0.9rem; font-weight: 600; text-align: center; }
+.call-screen.has-video .call-note:not(:empty) { display: block; }
 .local-video {
   position: absolute;
   top: calc(16px + env(safe-area-inset-top));
@@ -915,6 +929,33 @@ html.is-offline .screen { top: calc(32px + env(safe-area-inset-top)); }
   transform: scaleX(-1);
 }
 .local-video.back-camera { transform: none; }
+/* my small picture can be dragged to any corner (js/calls.js placePip) */
+.local-video { cursor: grab; touch-action: none; }
+.local-video.dragging { cursor: grabbing; opacity: 0.92; box-shadow: 0 10px 30px rgb(0 0 0 / 0.6); }
+.local-video.moving { transition: left 0.22s ease, top 0.22s ease; }
+/* ← back to the app while the call goes on */
+.call-minimize {
+  position: absolute; top: calc(10px + env(safe-area-inset-top)); left: 10px; z-index: 5;
+  width: 44px; height: 44px; border: 0; border-radius: 50%; display: grid; place-items: center;
+  background: rgb(0 0 0 / 0.28); color: #fff;
+}
+.call-minimize .i { width: 28px; height: 28px; }
+/* the green bar while a call goes on in the background */
+.call-bar {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 38; height: 44px;
+  display: flex; align-items: center; gap: 10px; padding: 0 14px; border: 0;
+  background: #16a34a; color: #fff; font-weight: 700; font-size: 0.95rem; text-align: left;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.2); animation: call-bar-glow 2s ease-in-out infinite;
+}
+.call-bar[hidden] { display: none; }
+.call-bar .i { width: 20px; height: 20px; }
+.call-bar-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.call-bar-time { font-variant-numeric: tabular-nums; }
+.call-bar-hint { font-weight: 500; font-size: 0.8rem; opacity: 0.9; white-space: nowrap; }
+@keyframes call-bar-glow { 50% { background: #15803d; } }
+html.call-minimized .screen { top: 44px; }
+html.is-offline .call-bar { top: calc(32px + env(safe-area-inset-top)); }
+html.is-offline.call-minimized .screen { top: calc(76px + env(safe-area-inset-top)); }
 /* the other person sits in the upper part of the screen (like Messenger), clear of the buttons below */
 .call-center { position: absolute; inset: 0 0 30% 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; padding: 20px; z-index: 1; }
 .call-screen.has-video .call-center { display: none; }
@@ -972,9 +1013,11 @@ html.is-offline .screen { top: calc(32px + env(safe-area-inset-top)); }
 .viewer-bar .icon-btn { color: #fff; }
 .viewer-bar .icon-btn:hover { background: rgb(255 255 255 / 0.12); }
 .viewer-title { flex: 1; font-size: 0.9rem; opacity: 0.85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.viewer-stage { flex: 1; display: flex; align-items: center; justify-content: center; overflow: auto; touch-action: pan-x pan-y pinch-zoom; }
+.viewer-stage { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; min-height: 0; }
 .viewer-stage img, .viewer-stage video { max-width: 100%; max-height: 100%; object-fit: contain; }
-.viewer-stage img.zoomed { max-width: none; max-height: none; width: 200%; }
+/* the photo zooms by itself (js/media.js zoomable): fingers on it are all ours */
+.viewer-stage img { touch-action: none; transform-origin: center; will-change: transform; -webkit-user-select: none; user-select: none; }
+.viewer-stage img.animate { transition: transform 0.2s ease; }
 
 /* ---------- sheet & dialog ---------- */
 
@@ -1045,4 +1088,8 @@ html.is-offline .screen { top: calc(32px + env(safe-area-inset-top)); }
   z-index: 100;
   text-align: center;
   animation: up 0.2s ease;
+  pointer-events: none;   /* a message must never block a button under it (it covered "Accept" for 8 s) */
 }
+/* on a call screen the buttons sit at the bottom: messages go above them */
+#app:has(.call-screen:not([hidden])) ~ .toast,
+#app:has(.incoming-screen:not([hidden])) ~ .toast { bottom: calc(190px + env(safe-area-inset-bottom)); }

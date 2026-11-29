@@ -3,8 +3,10 @@
 <head>
   <meta charset="utf-8">
   <!-- No viewport-fit=cover: with it, Chrome on Android draws the page under the phone's button bar, and on
-       some phones (3-button navigation) the message box ended up hidden behind it (web 1.2.5). -->
-  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+       some phones (3-button navigation) the message box ended up hidden behind it (web 1.2.5).
+       maximum-scale=1: the page itself never zooms (two fingers during a video call zoomed it and pushed the
+       buttons off the screen, web 1.3.0); photos zoom by themselves in the viewer, text size is in Settings. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, interactive-widget=resizes-content">
   <meta name="theme-color" content="#2f7cf6">
   <meta name="color-scheme" content="light dark">
   <meta name="description" content="Fita chat — Chat. Call. Connect.">
@@ -93,6 +95,13 @@
   </svg>
 
   <div id="app">
+    <!-- a call goes on while the app is used: tap to go back to it (js/calls.js minimizeCall) -->
+    <button id="call-bar" class="call-bar" type="button" hidden>
+      <svg class="i"><use href="#i-phone"/></svg>
+      <span class="call-bar-name" id="call-bar-name"></span>
+      <span class="call-bar-time" id="call-bar-time"></span>
+      <span class="call-bar-hint" data-i18n="returnToCall"></span>
+    </button>
 
     <!-- Splash while starting -->
     <div id="splash" class="splash">
@@ -423,12 +432,16 @@
       <div class="call-top">
         <span class="call-timer" id="call-timer"></span>
       </div>
+      <!-- ← back to the app while the call goes on (like Messenger) -->
+      <button class="call-minimize" type="button" id="btn-call-minimize" data-i18n-aria="minimizeCall"><svg class="i"><use href="#i-back"/></svg></button>
       <video id="local-video" class="local-video" autoplay playsinline muted hidden></video>
       <div class="call-center" id="call-center">
         <div id="call-avatar"></div>
         <h2 id="call-name"></h2>
         <p id="call-status"></p>
       </div>
+      <!-- "Reconnecting…", "Weak connection…", "Video paused" while the video fills the screen -->
+      <div class="call-note" id="call-note" role="status"></div>
       <!-- Like Messenger: camera · mic · speaker · switch camera · hang up
            (speaker only where the phone lets the web switch it; switch camera only while my camera is on) -->
       <div class="call-controls">

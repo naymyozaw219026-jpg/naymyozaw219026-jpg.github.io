@@ -3,7 +3,8 @@
 // or through the TURN relay when a direct connection is impossible.
 import { sb, state, rpc, API_URL, apiUrl } from "./db.js";
 import { CONFIG } from "./config.js";
-import { $, avatar, personOf, toast, errorText, formatDuration, setIcon } from "./ui.js";
+import { $, avatar, personOf, toast, errorText, formatDuration, setIcon, trackOverlay, untrackOverlay, retrackOverlay, confirmDialog, resetZoom } from "./ui.js";
+import { measureViewport } from "./viewport.js";
 import { t } from "./i18n.js";
 import { getConversation, loadChats } from "./chats.js";
 import { notifyCall, notifyCallEnded } from "./push.js";
@@ -22,8 +23,14 @@ import { startRingtone, startRingback, stopRinging, playEndSound } from "./sound
  */
 let active = null;
 let incoming = null;    // { call, other, timeout }
-let iceCache = null;    // { servers, expires }
+let pending = null;     // { cancelled } while a call is being placed / answered (call screen already shown)
+let iceCache = null;    // { servers, expires } — only good answers are kept
+let iceInflight = null; // the request for them on its way
 let hideTimer = null;
+let guarded = false;    // the Back button is held while a call screen is up
+let minimized = false;  // the call goes on while the app is used (green bar at the top)
+
+const STUN_ONLY = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }];
 
 export function initCalls() {
   $("#btn-call-end").addEventListener("click", () => hangUp());
@@ -31,27 +38,37 @@ export function initCalls() {
   $("#btn-call-camera").addEventListener("click", toggleCamera);
   $("#btn-call-flip").addEventListener("click", flipCamera);
   $("#btn-call-speaker").addEventListener("click", toggleSpeaker);
+  $("#btn-call-minimize").addEventListener("click", minimizeCall);
+  $("#call-bar").addEventListener("click", restoreCall);
+  initPipDrag();
   $("#btn-accept").addEventListener("click", () => acceptIncoming());
   $("#btn-decline").addEventListener("click", () => declineIncoming());
   window.addEventListener("pagehide", endOnUnload);
 }
 
 export function startCallService() {
-  checkRinging();
+  (async () => {
+    const offerCallBack = await recoverCutOffCall().catch(() => null);
+    await checkRinging().catch(() => {});
+    if (offerCallBack) setTimeout(offerCallBack, 800);   // after a ringing call (if any) has shown
+  })();
+  setTimeout(prefetchIce, 1500);
 }
 
 export function stopCallService() {
+  if (pending) cancelPending();
   if (active) finish(t("callEnded"));
   hideIncoming();
 }
 
 export function resync() {
+  prefetchIce();
   if (active) refreshActive();
   else checkRinging();
 }
 
 export function inCall() {
-  return Boolean(active);
+  return Boolean(active || pending);
 }
 
 // ---------------------------------------------------------------------
@@ -60,7 +77,7 @@ export function inCall() {
 
 /** A call to me that is ringing right now (e.g. the app was opened from the notification). */
 async function checkRinging() {
-  if (!state.me || active || incoming) return;
+  if (!state.me || active || pending || incoming) return;
   const since = new Date(Date.now() - 55000).toISOString();
   const { data } = await sb
     .from("calls")
@@ -106,8 +123,9 @@ async function personFor(userId, conversationId) {
 }
 
 async function showIncoming(call) {
-  if (incoming) return;
+  if (incoming || pending) return;
   incoming = { call, other: { id: call.caller_id, name: "…", url: null }, timeout: null };
+  prefetchIce();   // ready by the time "Accept" is tapped
   const other = await personFor(call.caller_id, call.conversation_id);
   if (!incoming || incoming.call.id !== call.id) return;
   incoming.other = other;
@@ -116,7 +134,9 @@ async function showIncoming(call) {
   $("#incoming-name").textContent = other.name;
   $("#incoming-kind").textContent = call.kind === "video" ? t("incomingVideoCall") : t("incomingVoiceCall");
   setBackdrop($("#incoming-bg"), other.url);
+  resetZoom();
   $("#incoming-screen").hidden = false;
+  syncBackGuard();
   startRingtone();
   const left = 60000 - (Date.now() - Date.parse(call.created_at));
   incoming.timeout = setTimeout(() => {
@@ -130,17 +150,29 @@ function hideIncoming() {
   incoming = null;
   $("#incoming-screen").hidden = true;
   stopRinging();
+  syncBackGuard();
 }
 
 async function acceptIncoming() {
   if (!incoming) return;
   const { call, other } = incoming;
+  // The call screen comes at once: opening the camera and answering can take a few seconds on a
+  // slow line (Myanmar), and a screen that seems to do nothing looks like "I can't answer".
+  const job = (pending = { cancelled: false });
   hideIncoming();
+  previewCallScreen(other, call.kind, t("connecting"));
+  const ice = iceServers();   // meanwhile
   let stream;
   try {
     stream = await getMedia(call.kind);
   } catch (error) {
+    endPreview(job);
     toast(mediaErrorText(error), 6000);
+    rpc("end_call", { p_call: call.id, reason: "decline" }).catch(() => {});
+    return;
+  }
+  if (job.cancelled) {
+    stopStream(stream);
     rpc("end_call", { p_call: call.id, reason: "decline" }).catch(() => {});
     return;
   }
@@ -150,8 +182,15 @@ async function acceptIncoming() {
   } catch (error) {
     toast(errorText(error));
   }
+  if (job.cancelled) {
+    stopStream(stream);
+    if (answered) rpc("end_call", { p_call: call.id }).catch(() => {});
+    return;
+  }
+  endPreview(job, true);
   if (!answered || answered.status !== "accepted") {
     stopStream(stream);
+    closeCallScreen();
     toast(t("callAlreadyEnded"));
     return;
   }
@@ -162,12 +201,13 @@ async function acceptIncoming() {
   waitForConnection(a);
   await initSpeaker(a);
   if (active !== a) return;
-  await setupPeer(a);
+  await setupPeer(a, ice);
   if (active !== a) return;
-  await subscribeSignals(a);
-  // The caller's offer and first candidates were sent before we answered.
-  const { data } = await sb.from("call_signals").select("*").eq("call_id", call.id).order("id");
-  (data || []).forEach((signal) => onSignal(a, signal));
+  subscribeSignals(a);
+  // The caller's offer and first candidates were sent before we answered: read them now, and keep
+  // looking every 2 s in case a live update gets lost on the way.
+  await fetchSignals(a);
+  pollCall(a);
 }
 
 async function declineIncoming() {
@@ -200,7 +240,7 @@ export async function openFromLink(callId, action) {
 // ---------------------------------------------------------------------
 
 export async function startCall(conversationId, kind) {
-  if (active) return toast(t("alreadyInCall"));
+  if (active || pending) return toast(t("alreadyInCall"));
   if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) return toast(t("errNoCallSupport"), 6000);
   let conv = getConversation(conversationId);
   if (!conv) {
@@ -209,21 +249,35 @@ export async function startCall(conversationId, kind) {
   }
   if (!conv) return toast(t("chatNotFound"));
   if (conv.i_blocked) return toast(t("errBlockedCall"));
+  if (active || pending) return toast(t("alreadyInCall"));
   const other = personOf(conv, "other_");
 
+  // the call screen at once ("Calling…"), the camera and the server meanwhile
+  const job = (pending = { cancelled: false });
+  previewCallScreen(other, kind, t("calling"));
+  const ice = iceServers();
   let stream;
   try {
     stream = await getMedia(kind);
   } catch (error) {
+    endPreview(job);
     return toast(mediaErrorText(error), 6000);
   }
+  if (job.cancelled) return stopStream(stream);
   let call;
   try {
     call = await rpc("start_call", { conversation: conversationId, call_kind: kind });
   } catch (error) {
     stopStream(stream);
+    endPreview(job);
     return toast(/blocked/i.test(error.message || "") ? t("errBlockedCall") : errorText(error));
   }
+  if (job.cancelled) {   // hung up while the call was being placed
+    stopStream(stream);
+    rpc("end_call", { p_call: call.id }).catch(() => {});
+    return;
+  }
+  endPreview(job, true);
 
   active = newCall(call, "caller", other, stream);
   showCallScreen();
@@ -239,9 +293,10 @@ export async function startCall(conversationId, kind) {
   const a = active;
   await initSpeaker(a);
   if (active !== a) return;
-  await setupPeer(a);
+  await setupPeer(a, ice);
   if (active !== a) return;
-  await subscribeSignals(a);
+  subscribeSignals(a);
+  pollCall(a);
   try {
     const offer = await a.pc.createOffer();
     await a.pc.setLocalDescription(offer);
@@ -268,32 +323,71 @@ function newCall(call, role, other, stream) {
     timer: null, ringTimeout: null, startedAt: 0, facing: "user", micOn: true,
     camOn: stream.getVideoTracks().length > 0,
     ended: false, wakeLock: null, restartTimer: null, restarted: 0, connectTimer: null, qualityTimer: null, weak: false,
-    remoteCam: false, videoWatch: null, audioSender: null, routes: null, speakerOn: false, busy: false,
+    remoteCam: false, remoteCamSeen: false, remoteCamOff: false, videoStalled: false, videoWatch: null, audioSender: null, routes: null, speakerOn: false, busy: false,
+    pollTimer: null, slowTimer: null, lastSignal: 0, savedAt: 0,
   };
 }
 
-async function iceServers() {
-  if (iceCache && iceCache.expires > Date.now()) return iceCache.servers;
-  const fallback = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }];
-  try {
-    const result = await Promise.race([
-      sb.functions.invoke("turn-credentials"),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 6000)),
-    ]);
-    const servers = result?.data?.iceServers;
-    if (result?.error || !Array.isArray(servers) || !servers.length) throw new Error("no TURN");
-    iceCache = { servers, expires: Date.now() + 3600 * 1000 };
-    return servers;
-  } catch {
-    iceCache = { servers: fallback, expires: Date.now() + 5 * 60 * 1000 };
-    return fallback;
+// ---------------------------------------------------------------------
+// TURN relay list
+// ---------------------------------------------------------------------
+// Fetched early (after login, when a call rings, when the app comes back) so a call never waits
+// for it. Through the Myanmar bridge the first request took 7 s (test call 2026-11-29): the old
+// code gave up after 6 s and then used no relay at all for 5 minutes. Now a failure isn't kept,
+// and a list that arrives late is still put to use (see setupPeer).
+
+function fetchIce() {
+  if (!iceInflight) {
+    iceInflight = (async () => {
+      try {
+        const { data, error } = await sb.functions.invoke("turn-credentials");
+        const servers = data?.iceServers;
+        if (error || !Array.isArray(servers) || !servers.length) return null;
+        // TURN passwords last 24 h: keep them 6 h (a list without TURN only 2 minutes)
+        iceCache = { servers, expires: Date.now() + (data.turn ? 6 * 3600 : 120) * 1000 };
+        return servers;
+      } catch {
+        return null;
+      } finally {
+        iceInflight = null;
+      }
+    })();
   }
+  return iceInflight;
 }
 
-async function setupPeer(a) {
-  const servers = await iceServers();
+/** The list for a call: from memory when fresh, otherwise asked for (waiting at most `wait` ms). */
+async function iceServers(wait = 8000) {
+  if (iceCache && iceCache.expires > Date.now()) return iceCache.servers;
+  const servers = await Promise.race([fetchIce(), new Promise((resolve) => setTimeout(() => resolve(null), wait))]);
+  return servers || STUN_ONLY;
+}
+
+export function prefetchIce() {
+  if (!state.me) return;
+  if (iceCache && iceCache.expires > Date.now() + 60 * 1000) return;
+  fetchIce();
+}
+
+async function setupPeer(a, ice) {
+  const servers = await (ice || iceServers());
   if (active !== a) return;
   const pc = new RTCPeerConnection({ iceServers: servers });
+  if (servers === STUN_ONLY) {
+    // The relay list didn't come in time (slow line): use it as soon as it arrives. The caller
+    // then renegotiates once if the phones still haven't found each other.
+    fetchIce().then((late) => {
+      if (!late || active !== a || a.pc !== pc || a.ended || pc.connectionState === "connected") return;
+      try {
+        pc.setConfiguration({ ...pc.getConfiguration(), iceServers: late });
+      } catch {
+        return;
+      }
+      setTimeout(() => {
+        if (active === a && a.role === "caller" && a.remoteSet && pc.signalingState === "stable" && pc.connectionState !== "connected") restartIce(a);
+      }, 3000);
+    });
+  }
   a.pc = pc;
   a.local.getTracks().forEach((track) => {
     const sender = pc.addTrack(track, a.local);
@@ -341,12 +435,36 @@ function watchRemoteVideo(a) {
       frames = decoded;
       lastFrameAt = Date.now();
     }
-    const on = Date.now() - lastFrameAt < 2000;
-    if (on !== a.remoteCam && active === a) {
+    const since = Date.now() - lastFrameAt;
+    let on = false, stalled = false;
+    if (a.remoteCamOff) on = false;                          // they turned their camera off (they told us)
+    else if (since < 2000) on = true;
+    else if (a.remoteCam && since < 12000) on = stalled = true;   // weak line: keep their last picture a while
+    if ((on !== a.remoteCam || stalled !== a.videoStalled) && active === a) {
       a.remoteCam = on;
+      a.videoStalled = stalled;
+      if (on) a.remoteCamSeen = true;
       updateLayout(a);
+      refreshStatus(a);
     }
   }, 700);
+}
+
+/** Tell the other phone whether my camera is on (so a weak line isn't mistaken for "camera off"). */
+function sendCameraState(a) {
+  if (active !== a || !a.channel || a.channel.state !== "joined") return;
+  a.channel.send({ type: "broadcast", event: "camera", payload: { on: a.camOn } }).catch?.(() => {});
+}
+
+function onRemoteCamera(a, payload) {
+  if (active !== a || typeof payload?.on !== "boolean") return;
+  a.remoteCamOff = !payload.on;
+  if (a.remoteCamOff && a.remoteCam) {
+    a.remoteCam = false;
+    a.videoStalled = false;
+    updateLayout(a);
+  }
+  refreshStatus(a);
 }
 
 function subscribeSignals(a) {
@@ -357,9 +475,11 @@ function subscribeSignals(a) {
       .on("postgres_changes", {
         event: "INSERT", schema: "public", table: "call_signals", filter: `call_id=eq.${a.call.id}`,
       }, (payload) => onSignal(a, payload.new))
+      .on("broadcast", { event: "camera" }, (message) => onRemoteCamera(a, message.payload))
       .subscribe((status) => {
         if (status === "SUBSCRIBED") {
           clearTimeout(done);
+          sendCameraState(a);
           resolve();
         }
       });
@@ -370,6 +490,41 @@ async function sendSignal(a, type, payload) {
   if (a.ended) return;
   const { error } = await sb.from("call_signals").insert({ call_id: a.call.id, type, payload });
   if (error) console.warn("signal", error.message);
+}
+
+/** The other phone's signals newer than the last ones read this way (live updates can get lost). */
+async function fetchSignals(a) {
+  if (active !== a || a.ended) return;
+  const { data } = await sb.from("call_signals").select("*").eq("call_id", a.call.id)
+    .neq("sender_id", state.me.id).gt("id", a.lastSignal).order("id");
+  for (const signal of data || []) {
+    if (signal.id > a.lastSignal) a.lastSignal = signal.id;
+    onSignal(a, signal);
+  }
+}
+
+/**
+ * The safety net under the live updates: on a weak line (or through the Myanmar bridge) a live
+ * update can arrive late or never. Until the phones are connected — and again while reconnecting —
+ * read the signals and the call's state every 2 s; during a good call only the state, every 8 s
+ * (so a hang-up on the other side is never missed).
+ */
+function pollCall(a) {
+  if (a.pollTimer) return;
+  const tick = async () => {
+    if (active !== a || a.ended) return;
+    const connected = a.pc?.connectionState === "connected";
+    try {
+      if (!connected && a.pc) await fetchSignals(a);
+      await refreshActive();
+      if (active === a) rememberCall(a);
+      if (active === a && connected) sendCameraState(a);
+    } catch {
+      // offline for a moment: try again on the next round
+    }
+    if (active === a && !a.ended) a.pollTimer = setTimeout(tick, a.pc?.connectionState === "connected" ? 8000 : 2000);
+  };
+  a.pollTimer = setTimeout(tick, 2000);
 }
 
 /** Signals are handled one after another, in order. */
@@ -426,17 +581,23 @@ function onConnectionState(a, connectionState) {
   if (connectionState === "connected") {
     clearTimeout(a.restartTimer);
     clearTimeout(a.connectTimer);
+    clearTimeout(a.slowTimer);
     stopRinging();
     $("#call-screen").classList.remove("ringing");
     tuneSenders(a);
     watchQuality(a);
     if (!a.startedAt) {
       a.startedAt = Date.now();
-      a.timer = setInterval(() => ($("#call-timer").textContent = formatDuration((Date.now() - a.startedAt) / 1000)), 1000);
+      a.timer = setInterval(() => {
+        $("#call-timer").textContent = formatDuration((Date.now() - a.startedAt) / 1000);
+        if (minimized) updateCallBar();
+      }, 1000);
       $("#call-timer").textContent = "0:00";
     }
-    setStatus("");
+    rememberCall(a);
+    sendCameraState(a);
     updateLayout(a);
+    refreshStatus(a);
   } else if (connectionState === "disconnected") {
     setStatus(t("reconnecting"));
     updateLayout(a);
@@ -463,7 +624,10 @@ async function tuneSenders(a) {
       const params = sender.getParameters();
       if (!params.encodings?.length) continue;
       if (sender.track.kind === "video") {
-        params.encodings[0].maxBitrate = 800000;
+        // weak line: smaller and fewer pictures, so the video keeps going instead of stopping
+        params.encodings[0].maxBitrate = a.weak ? 300000 : 800000;
+        params.encodings[0].maxFramerate = a.weak ? 15 : 30;
+        params.encodings[0].scaleResolutionDownBy = a.weak ? 2 : 1;
       } else {
         params.encodings[0].priority = "high";
         params.encodings[0].networkPriority = "high";
@@ -494,7 +658,8 @@ function watchQuality(a) {
       const weak = rtt > 0.6 || lossRate > 0.08;
       if (weak !== a.weak) {
         a.weak = weak;
-        setStatus(weak ? t("weakConnection") : "");
+        refreshStatus(a);
+        tuneSenders(a);
       }
     } catch {
       // no statistics on this browser
@@ -510,6 +675,23 @@ function waitForConnection(a) {
   a.connectTimer = setTimeout(() => {
     if (active === a && !a.startedAt) endWith("failed");
   }, CONFIG.CONNECT_SECONDS * 1000);
+  // On a slow line it takes longer: say so, so nobody hangs up just before it works
+  // (in the Myanmar test both people hung up after 11–16 s of "Connecting…").
+  a.slowTimer = setTimeout(() => {
+    if (active === a && !a.startedAt) setStatus(t("connectingSlow"));
+  }, Math.min(12000, CONFIG.CONNECT_SECONDS * 400));
+}
+
+/** The line under the name once the call runs: reconnecting > weak line > their video stopped. */
+function refreshStatus(a) {
+  if (active !== a || !a.startedAt) return;   // before that the steps say what happens (Calling…, Connecting…)
+  const connection = a.pc?.connectionState;
+  setStatus(connection === "disconnected" || connection === "failed" ? t("reconnecting")
+    : a.videoStalled ? t("videoPaused")
+    : a.weak ? t("weakConnection")
+    : a.remoteCamOff && a.remoteCamSeen ? t("theirCameraOff")
+    : a.remoteCamSeen && !a.remoteCam ? t("videoPaused")
+    : "");
 }
 
 /** After a network change (Wi-Fi <-> mobile data): the caller renegotiates the connection. */
@@ -529,7 +711,10 @@ async function restartIce(a) {
 
 function onActiveUpdate(call) {
   const a = active;
+  if (!a || call.id !== a.call.id) return;
+  const before = a.call.status;
   a.call = call;
+  if (call.status === before) return;   // nothing new (it is also read every few seconds)
   if (call.status === "accepted") {
     if (a.role === "caller") {
       stopRinging();
@@ -562,6 +747,7 @@ async function refreshActive() {
 // ---------------------------------------------------------------------
 
 export function hangUp() {
+  if (!active && pending) return cancelPending();
   if (!active) return;
   endWith("hangup");
 }
@@ -592,7 +778,11 @@ function finish(message) {
   clearTimeout(a.ringTimeout);
   clearTimeout(a.restartTimer);
   clearTimeout(a.connectTimer);
+  clearTimeout(a.slowTimer);
+  clearTimeout(a.pollTimer);
   clearInterval(a.qualityTimer);
+  forgetCall();
+  syncBackGuard();
   stopStream(a.local);
   try {
     a.pc?.close();
@@ -605,6 +795,10 @@ function finish(message) {
   const screen = $("#call-screen");
   screen.classList.remove("has-video", "ringing");
   setStatus(message);
+  if (minimized) {
+    unminimize();
+    toast(message);
+  }
   $("#remote-video").srcObject = null;
   $("#remote-audio").srcObject = null;
   $("#local-video").srcObject = null;
@@ -612,7 +806,7 @@ function finish(message) {
   $("#btn-call-flip").hidden = true;
   clearTimeout(hideTimer);
   hideTimer = setTimeout(() => {
-    if (!active) screen.hidden = true;
+    if (!active && !pending) screen.hidden = true;
   }, 1500);
 }
 
@@ -650,23 +844,233 @@ function setBackdrop(node, url) {
   node.style.backgroundImage = url ? `url("${url.replace(/"/g, "%22")}")` : "";
 }
 
-function showCallScreen() {
-  const a = active;
+/** The call screen with the other person's photo and name (also before the call is set up). */
+function previewCallScreen(other, kind, status) {
+  clearTimeout(hideTimer);
+  unminimize();
+  measureViewport();
+  $("#toast").hidden = true;   // an old message (e.g. about the last call) doesn't belong on a new call
   const screen = $("#call-screen");
   screen.classList.remove("has-video", "ringing");
-  $("#call-avatar").replaceChildren(avatar(a.other, "xl"));
-  $("#call-name").textContent = a.other.name;
-  $("#call-timer").textContent = a.kind === "video" ? t("videoCall") : t("voiceCall");
-  setBackdrop($("#call-backdrop"), a.other.url);
-
+  $("#call-avatar").replaceChildren(avatar(other, "xl"));
+  $("#call-name").textContent = other.name;
+  $("#call-timer").textContent = kind === "video" ? t("videoCall") : t("voiceCall");
+  setBackdrop($("#call-backdrop"), other.url);
   const local = $("#local-video");
   local.classList.remove("back-camera");
-  local.srcObject = a.camOn ? a.local : null;
+  local.srcObject = null;
+  local.hidden = true;
+  $("#btn-call-flip").hidden = true;
   $("#btn-call-speaker").hidden = true;   // shown by initSpeaker() where it works
+  setStatus(status);
+  resetZoom();   // a page zoomed with two fingers pushed the buttons off the screen
+  screen.hidden = false;
+  syncBackGuard();
+}
+
+function showCallScreen() {
+  const a = active;
+  previewCallScreen(a.other, a.kind, "");
+  $("#local-video").srcObject = a.camOn ? a.local : null;
   updateButtons();
   updateLayout(a);
-  screen.hidden = false;
+  rememberCall(a);
   navigator.wakeLock?.request("screen").then((lock) => (a.wakeLock = lock)).catch(() => {});
+}
+
+/** The call being placed / answered stopped before it began (keepScreen: it goes on as a call now). */
+function endPreview(job, keepScreen = false) {
+  if (pending === job) pending = null;
+  if (!keepScreen) closeCallScreen();
+}
+
+function closeCallScreen() {
+  if (active || pending) return;
+  clearTimeout(hideTimer);
+  $("#call-screen").hidden = true;
+  syncBackGuard();
+}
+
+/** Hang up while the call screen already shows but the call isn't set up yet. */
+function cancelPending() {
+  const job = pending;
+  if (!job) return;
+  job.cancelled = true;
+  pending = null;
+  stopRinging();
+  closeCallScreen();
+}
+
+// --- the phone's Back button during a call ---
+// Back used to leave the app (when there was no page to go back to), which cut the call off.
+// While a call rings or runs, Back stays in the call and says how to end it.
+
+function syncBackGuard() {
+  const want = Boolean(active || pending || incoming);
+  if (want && !guarded) {
+    guarded = true;
+    trackOverlay(onBackDuringCall);
+  } else if (!want && guarded) {
+    guarded = false;
+    untrackOverlay(onBackDuringCall);
+  }
+}
+
+function onBackDuringCall() {
+  guarded = false;
+  syncBackGuard();   // Back never leaves the app during a call (that cut it off): the entry comes back
+  if (!(active || pending || incoming)) return;
+  if (incoming && !$("#incoming-screen").hidden) return toast(t("backInCall"), 3500);
+  if (!minimized) return minimizeCall();   // like Messenger: Back = keep talking and use the app
+  // minimized and at the first page: go to the chat list, and stay in the app
+  const page = (location.hash || "#/chats").slice(2).split("/")[0];
+  if (page !== "chats") location.replace("#/chats");
+  else toast(t("stillInCall"), 3500);
+}
+
+// --- minimized call: the app can be used while talking; a green bar at the top leads back ---
+
+function minimizeCall() {
+  if (!active || minimized) return;
+  minimized = true;
+  $("#call-screen").hidden = true;
+  document.documentElement.classList.add("call-minimized");
+  $("#call-bar-name").textContent = active.other.name;
+  updateCallBar();
+  $("#call-bar").hidden = false;
+}
+
+function restoreCall() {
+  const a = active;
+  if (!a || !minimized) return;
+  unminimize();
+  $("#call-screen").hidden = false;
+  if (guarded) retrackOverlay(onBackDuringCall);   // Back from the call screen minimizes it again
+  measureViewport();
+  $("#remote-video").play?.().catch(() => {});
+  $("#local-video").play?.().catch(() => {});
+  updateLayout(a);
+}
+
+function unminimize() {
+  minimized = false;
+  document.documentElement.classList.remove("call-minimized");
+  $("#call-bar").hidden = true;
+}
+
+function updateCallBar() {
+  const a = active;
+  if (!a) return;
+  $("#call-bar-time").textContent = a.startedAt ? $("#call-timer").textContent : $("#call-status").textContent;
+}
+
+// --- my small picture: drag it to any corner (it stays there for the next calls) ---
+
+const PIP_CORNERS = ["tr", "tl", "br", "bl"];
+
+function placePip(animate = false) {
+  const pip = $("#local-video");
+  const screen = $("#call-screen");
+  if (pip.hidden || screen.hidden || !pip.offsetWidth) return;
+  const corner = PIP_CORNERS.includes(localStorage.getItem("pipCorner")) ? localStorage.getItem("pipCorner") : "tr";
+  const margin = 16;
+  const below = $(".call-controls").offsetHeight + 12;
+  const x = corner.endsWith("l") ? margin : screen.clientWidth - pip.offsetWidth - margin;
+  const top = corner === "tl" ? 66 : margin;   // top left: under the ← button
+  const y = corner.startsWith("t") ? top : screen.clientHeight - pip.offsetHeight - below;
+  pip.classList.toggle("moving", animate);
+  pip.style.left = `${Math.max(margin, x)}px`;
+  pip.style.top = `${Math.max(margin, y)}px`;
+  pip.style.right = "auto";
+}
+
+function initPipDrag() {
+  const pip = $("#local-video");
+  let drag = null;
+  pip.addEventListener("pointerdown", (event) => {
+    const r = pip.getBoundingClientRect();
+    drag = { id: event.pointerId, dx: event.clientX - r.left, dy: event.clientY - r.top };
+    pip.setPointerCapture?.(event.pointerId);
+    pip.classList.remove("moving");
+    pip.classList.add("dragging");
+  });
+  pip.addEventListener("pointermove", (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const box = $("#call-screen").getBoundingClientRect();
+    const x = Math.min(Math.max(event.clientX - box.left - drag.dx, 0), box.width - pip.offsetWidth);
+    const y = Math.min(Math.max(event.clientY - box.top - drag.dy, 0), box.height - pip.offsetHeight);
+    pip.style.left = `${x}px`;
+    pip.style.top = `${y}px`;
+    pip.style.right = "auto";
+  });
+  const drop = (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    drag = null;
+    pip.classList.remove("dragging");
+    // to the nearest corner
+    const box = $("#call-screen").getBoundingClientRect();
+    const r = pip.getBoundingClientRect();
+    const corner = (r.top + r.height / 2 - box.top < box.height / 2 ? "t" : "b") + (r.left + r.width / 2 - box.left < box.width / 2 ? "l" : "r");
+    localStorage.setItem("pipCorner", corner);
+    placePip(true);
+  };
+  pip.addEventListener("pointerup", drop);
+  pip.addEventListener("pointercancel", drop);
+  pip.addEventListener("touchmove", (event) => event.preventDefault(), { passive: false });   // iPhone: drag, not scroll
+  window.addEventListener("resize", () => placePip());
+}
+
+// --- a call cut off by closing the app (or Android stopping it) ---
+// This phone remembers the call it is in. If the app starts again and finds it, the call is ended
+// properly (so the other phone doesn't wait on a frozen screen) and "Call back" is offered.
+
+function rememberCall(a) {
+  if (Date.now() - a.savedAt < 10000) return;
+  a.savedAt = Date.now();
+  try {
+    localStorage.setItem("activeCall", JSON.stringify({
+      id: a.call.id, conversation: a.call.conversation_id, kind: a.kind, name: a.other.name, at: a.savedAt,
+    }));
+  } catch {
+    // private mode: nothing to remember
+  }
+}
+
+function forgetCall() {
+  try {
+    localStorage.removeItem("activeCall");
+  } catch {
+    // nothing to forget
+  }
+}
+
+/** Ends a call this phone was in when the app closed; returns "offer Call back" (or null). */
+async function recoverCutOffCall() {
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem("activeCall") || "null");
+  } catch {
+    // unreadable: forget it
+  }
+  forgetCall();
+  if (!saved?.id || active || pending) return null;
+  const { data: call } = await sb.from("calls").select("*").eq("id", saved.id).maybeSingle();
+  if (call && ["ringing", "accepted"].includes(call.status)) {
+    await rpc("end_call", { p_call: call.id }).catch(() => {});
+  }
+  // only right after the cut (not hours later)
+  if (!call || !saved.conversation || Date.now() - (saved.at || 0) > 5 * 60 * 1000) return null;
+  return async () => {
+    if (active || pending || incoming) return;   // not on top of another call
+    // the other person already called again (or I did, on another device): nothing to offer
+    const { data: newer } = await sb.from("calls").select("id").eq("conversation_id", saved.conversation)
+      .gt("created_at", call.created_at).limit(1);
+    if (newer?.length || active || pending || incoming) return;
+    const again = await confirmDialog({
+      title: t("callCutOffTitle"), text: t("callCutOffText", { name: saved.name || "?" }), ok: t("callBack"), cancel: t("close"),
+    });
+    if (again && !active && !pending) startCall(saved.conversation, saved.kind === "video" ? "video" : "audio");
+  };
 }
 
 /**
@@ -679,6 +1083,7 @@ function updateLayout(a) {
   $("#call-screen").classList.toggle("has-video", connected && a.remoteCam);
   $("#local-video").hidden = !a.camOn;
   $("#btn-call-flip").hidden = !a.camOn;
+  placePip();
 }
 
 /** Sound always plays from <audio>; the (muted) <video> only shows the picture. */
@@ -702,6 +1107,8 @@ function attachRemote(a) {
 
 function setStatus(text) {
   $("#call-status").textContent = text;
+  $("#call-note").textContent = text;   // the same line above the buttons while the video fills the screen
+  if (minimized) updateCallBar();
 }
 
 function updateButtons() {
@@ -766,6 +1173,7 @@ async function cameraOn(a) {
   a.local.addTrack(track);
   await sender?.replaceTrack(track);
   a.camOn = true;
+  sendCameraState(a);
   tuneSenders(a);   // voice call -> video: the video cap applies to the new picture too
   const local = $("#local-video");
   local.srcObject = a.local;
@@ -776,6 +1184,7 @@ async function cameraOn(a) {
 /** Turn my camera off completely (its light goes off); the other side then sees my photo. */
 async function cameraOff(a) {
   a.camOn = false;
+  sendCameraState(a);
   await videoSender(a)?.replaceTrack(null).catch(() => {});
   a.local.getVideoTracks().forEach((track) => {
     a.local.removeTrack(track);

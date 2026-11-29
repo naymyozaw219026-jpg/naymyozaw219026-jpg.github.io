@@ -297,6 +297,84 @@ $("#viewer-close")?.addEventListener("click", async () => {
   await untrackOverlay(onViewerBack);
 });
 
+/**
+ * Photo zoom inside the viewer (the page itself never zooms): two fingers zoom in and out around
+ * the point between them, one finger moves the zoomed photo, a double tap zooms in / back out.
+ */
+function zoomable(img, stage) {
+  let scale = 1, x = 0, y = 0;
+  const fingers = new Map();
+  let start = null;
+  let lastTap = 0;
+  const center = () => {
+    const r = stage.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  };
+  const apply = (animate = false) => {
+    scale = Math.min(5, Math.max(1, scale));
+    const maxX = ((scale - 1) * img.offsetWidth) / 2;
+    const maxY = ((scale - 1) * img.offsetHeight) / 2;
+    x = Math.min(maxX, Math.max(-maxX, x));
+    y = Math.min(maxY, Math.max(-maxY, y));
+    img.classList.toggle("animate", animate);
+    img.style.transform = scale > 1 ? `translate(${x}px, ${y}px) scale(${scale})` : "";
+    img.dataset.zoom = scale.toFixed(2);
+  };
+  const snapshot = () => {
+    const list = [...fingers.values()];
+    const mid = list.length > 1 ? { x: (list[0].x + list[1].x) / 2, y: (list[0].y + list[1].y) / 2 } : list[0];
+    const dist = list.length > 1 ? Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y) : 0;
+    start = { scale, x, y, mid, dist, count: list.length };
+  };
+  img.addEventListener("pointerdown", (event) => {
+    img.setPointerCapture?.(event.pointerId);
+    fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    snapshot();
+    if (fingers.size === 1) {
+      const now = Date.now();
+      if (now - lastTap < 320) {   // double tap: in around that point, or back out
+        const c = center();
+        const next = scale > 1 ? 1 : 2.5;
+        x = scale > 1 ? 0 : (c.x - event.clientX) * (next - 1);
+        y = scale > 1 ? 0 : (c.y - event.clientY) * (next - 1);
+        scale = next;
+        apply(true);
+        lastTap = 0;
+        return;
+      }
+      lastTap = now;
+    }
+  });
+  img.addEventListener("pointermove", (event) => {
+    if (!fingers.has(event.pointerId) || !start) return;
+    fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const list = [...fingers.values()];
+    if (list.length > 1 && start.count > 1 && start.dist > 0) {
+      const mid = { x: (list[0].x + list[1].x) / 2, y: (list[0].y + list[1].y) / 2 };
+      const next = Math.min(5, Math.max(1, start.scale * (Math.hypot(list[0].x - list[1].x, list[0].y - list[1].y) / start.dist)));
+      const c = center();
+      // keep the spot that was between the fingers under them
+      x = mid.x - c.x - ((start.mid.x - c.x - start.x) * next) / start.scale;
+      y = mid.y - c.y - ((start.mid.y - c.y - start.y) * next) / start.scale;
+      scale = next;
+      apply();
+    } else if (list.length === 1 && scale > 1) {
+      x = start.x + (list[0].x - start.mid.x);
+      y = start.y + (list[0].y - start.mid.y);
+      apply();
+    }
+  });
+  const lift = (event) => {
+    fingers.delete(event.pointerId);
+    if (fingers.size) snapshot();
+    else start = null;
+  };
+  img.addEventListener("pointerup", lift);
+  img.addEventListener("pointercancel", lift);
+  img.addEventListener("dragstart", (event) => event.preventDefault());
+  img.addEventListener("touchmove", (event) => event.preventDefault(), { passive: false });   // iPhone: our zoom, not the page
+}
+
 export async function openViewer(message, title = "") {
   const isVideo = message.kind === "video";
   const viewer = $("#viewer");
@@ -316,13 +394,8 @@ export async function openViewer(message, title = "") {
       stage.replaceChildren(video);
     } else {
       const img = el("img", { src: url, alt: "" });
-      let lastTap = 0;
-      img.addEventListener("click", () => {
-        const now = Date.now();
-        if (now - lastTap < 350) img.classList.toggle("zoomed");
-        lastTap = now;
-      });
       stage.replaceChildren(img);
+      zoomable(img, stage);
     }
     const ext = (message.media_path.split(".").pop() || (isVideo ? "mp4" : "jpg")).toLowerCase();
     const name = `${CONFIG.APP_NAME.replace(/\s+/g, "-")}-${new Date(message.created_at).toISOString().slice(0, 10)}.${ext}`;
