@@ -55,8 +55,10 @@ function initInstallLink() {
 async function refreshSignupCode(tries = 3) {
   try {
     codeRequired = Boolean(await rpc("signup_code_required"));
-  } catch {
+  } catch (error) {
     codeRequired = true;
+    // no answer on this way: maybe it is blocked here (Myanmar) — the bridge, before anything is typed
+    if (isNetworkError(error) && navigator.onLine && await checkRoute({ afterFailure: true })) return;
     if (tries > 1) setTimeout(() => refreshSignupCode(tries - 1), 3000);
   }
   $$("[data-signup-code]").forEach((field) => (field.hidden = !codeRequired));
@@ -228,6 +230,7 @@ async function signup(event) {
     form.reset();
     $("#signup-photo img").hidden = true;
   } catch (error) {
+    if (isNetworkError(error) && await tryOtherWay(form)) return;   // "is the name free?" etc. failed: blocked way
     fail(errorText(error));
   } finally {
     setBusy(button, false);
