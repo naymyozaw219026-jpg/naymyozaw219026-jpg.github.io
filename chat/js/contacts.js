@@ -32,6 +32,7 @@ export async function showContacts() {
 function renderContacts() {
   const query = $("#contacts-search").value.trim().toLowerCase();
   const people = getConversations()
+    .filter((c) => c.kind !== "group")   // the contacts tab lists people, not groups
     .filter((c) => !query || c.other_display_name.toLowerCase().includes(query) || (c.other_username || "").includes(query))
     .sort((a, b) => a.other_display_name.localeCompare(b.other_display_name));
   const items = [];
@@ -50,7 +51,7 @@ function renderContacts() {
           el("div", { class: "row-bottom" }, el("span", { class: "row-sub" }, `@${c.other_username}`))))));
   }
   $("#contact-list").replaceChildren(...items);
-  $("#contact-list-empty").hidden = getConversations().length > 0;
+  $("#contact-list-empty").hidden = getConversations().some((c) => c.kind !== "group");
   if (query && !people.length) $("#contact-list").append(el("li", { class: "hint" }, t("noResults")));
 }
 
@@ -122,6 +123,7 @@ export async function showUserPage(conversationId) {
     page.replaceChildren(el("p", { class: "hint" }, t("chatNotFound")));
     return;
   }
+  if (c.kind === "group") return location.replace(`#/group/${c.id}`);
   const online = isOnline(c.other_id);
   const status = online ? t("online") : lastSeenText(c.other_last_seen_at);
 

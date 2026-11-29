@@ -14,6 +14,7 @@ import * as chat from "./chat.js";
 import * as calls from "./calls.js";
 import * as profile from "./profile.js";
 import * as push from "./push.js";
+import * as groups from "./groups.js";
 import { startRealtime, stopRealtime, onChange, onReconnect } from "./realtime.js";
 import { startPresence, stopPresence } from "./presence.js";
 import { cleanupExpiredMedia } from "./media.js";
@@ -85,6 +86,20 @@ function route() {
     case "new":
       show("new");
       contacts.showNewChat();
+      break;
+    case "new-group":
+      show("pick");
+      groups.showPicker("new");
+      break;
+    case "group":   // #/group/<id> (info) or #/group/<id>/add
+      if (!UUID.test(arg)) return go("#/chats", { replace: true });
+      if (arg2 === "add") {
+        show("pick");
+        groups.showPicker("add", arg);
+      } else {
+        show("group");
+        groups.showGroupInfo(arg);
+      }
       break;
     case "chat":
       if (!UUID.test(arg)) return go("#/chats", { replace: true });
@@ -232,6 +247,7 @@ async function boot() {
   chat.initChat();
   calls.initCalls();
   profile.initProfile();
+  groups.initGroups();
 
   $$("[data-back]").forEach((button) => button.addEventListener("click", goBack));
   window.addEventListener("hashchange", () => {
@@ -250,6 +266,11 @@ async function boot() {
     }
   });
   onChange("message_reactions", (payload) => chat.handleReaction(payload));
+  // groups: someone read ("seen by"), joined or left; I was put in a new group
+  onChange("conversation_members", (payload) => {
+    groups.handleMemberChange(payload);
+    if (payload.eventType !== "UPDATE") chats.refreshChats();
+  });
   onChange("calls", (payload) => {
     calls.handleCallChange(payload);
     calllog.refreshCalls();

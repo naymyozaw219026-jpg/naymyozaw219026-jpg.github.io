@@ -5,6 +5,7 @@ import { t } from "./i18n.js";
 import { isOnline, onPresence } from "./presence.js";
 import { renderBanners } from "./push.js";
 import { toggleBlock } from "./contacts.js";
+import { isGroup, groupAvatar, systemPreview, toggleMute, leave as leaveGroup } from "./groups.js";
 
 /** The last result of my_conversations(), newest first. */
 let conversations = [];
@@ -20,8 +21,11 @@ export function getConversation(id) {
 }
 
 export function getConversationWith(userId) {
-  return conversations.find((c) => c.other_id === userId) || null;
+  return conversations.find((c) => !isGroup(c) && c.other_id === userId) || null;
 }
+
+/** The name shown for a chat: the other person, or the group's name. */
+export const chatName = (c) => (isGroup(c) ? c.title : c.other_display_name) || "";
 
 /** Called after every reload (contacts tab, chat header use it). */
 export function onChatsChange(fn) {
@@ -86,6 +90,18 @@ export function initChats() {
     const c = getConversation(id);
     if (!c || !$("#sheet").hidden) return;
     pressed = true;
+    if (isGroup(c)) {
+      openSheet({
+        title: c.title,
+        items: [
+          { icon: "people", label: t("groupInfo"), onClick: () => (location.hash = `#/group/${c.id}`) },
+          { icon: "bell", label: c.muted ? t("unmuteGroup") : t("muteGroup"), onClick: () => toggleMute(c) },
+          { icon: "delete", label: t("deleteChat"), danger: true, onClick: () => deleteChat(c) },
+          { icon: "logout", label: t("leaveGroup"), danger: true, onClick: () => leaveGroup(c) },
+        ],
+      });
+      return;
+    }
     openSheet({
       title: c.other_display_name,
       items: [
@@ -99,7 +115,7 @@ export function initChats() {
 
 /** Delete chat, only on my side (DELETE-CHAT-PLAN.md): asks first. True when it was deleted. */
 export async function deleteChat(c) {
-  const name = c.other_display_name;
+  const name = chatName(c);
   const ok = await confirmDialog({ title: t("deleteChatTitle", { name }), text: t("deleteChatText", { name }), ok: t("deleteChatOk"), danger: true });
   if (!ok) return false;
   try {
@@ -135,7 +151,7 @@ function render() {
   const query = $("#chats-search").value.trim().toLowerCase();
   const mine = visible();
   const shown = query
-    ? mine.filter((c) => c.other_display_name.toLowerCase().includes(query) || (c.other_username || "").includes(query))
+    ? mine.filter((c) => chatName(c).toLowerCase().includes(query) || (c.other_username || "").includes(query))
     : mine;
   $("#chat-list").replaceChildren(...shown.map(row));
   $("#chat-list-empty").hidden = !loaded || mine.length > 0;
@@ -156,10 +172,10 @@ function row(c) {
   return el("li", {},
     // not draggable: a long press opens the chat's menu instead of picking up the link
     el("a", { class: `row${unread ? " unread" : ""}`, href: `#/chat/${c.id}`, dataset: { id: c.id }, draggable: "false" },
-      avatar(personOf(c, "other_"), "", isOnline(c.other_id)),
+      isGroup(c) ? groupAvatar(c) : avatar(personOf(c, "other_"), "", isOnline(c.other_id)),
       el("div", { class: "row-main" },
         el("div", { class: "row-top" },
-          el("span", { class: "row-name" }, c.other_display_name),
+          el("span", { class: "row-name" }, chatName(c), c.muted ? icon("bell", "muted-icon") : null),
           el("span", { class: "row-time" }, time)),
         el("div", { class: "row-bottom" },
           el("span", { class: "row-sub" }, ...preview(c)),
@@ -167,9 +183,11 @@ function row(c) {
 }
 
 function preview(c) {
-  if (!c.last_message_kind) return [`@${c.other_username}`];
+  if (isGroup(c) && c.last_message_kind === "system") return [systemPreview(c)];
+  if (!c.last_message_kind) return [isGroup(c) ? t("membersCount", { n: c.member_count || 0 }) : `@${c.other_username}`];
   const mine = c.last_sender_id === state.me.id;
-  const prefix = mine ? `${t("you")}: ` : "";
+  // in a group: who wrote it ("Mom: …")
+  const prefix = mine ? `${t("you")}: ` : isGroup(c) && c.last_sender_name ? `${c.last_sender_name.split(" ")[0]}: ` : "";
   switch (c.last_message_kind) {
     case "image": return [prefix, icon("image"), t("photo")];
     case "video": return [prefix, icon("video"), t("video")];

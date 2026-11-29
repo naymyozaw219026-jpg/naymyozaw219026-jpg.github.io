@@ -337,6 +337,10 @@
         <input id="search-input" type="search" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" data-i18n-placeholder="searchUsername" data-i18n-aria="searchUsername">
       </label>
       <div class="scroll-area">
+        <a class="row new-group-row" href="#/new-group">
+          <span class="ua-icon"><svg class="i"><use href="#i-people"/></svg></span>
+          <span class="row-name" data-i18n="newGroup"></span>
+        </a>
         <ul id="search-results" class="list"></ul>
         <p id="search-hint" class="hint"></p>
         <div class="share-me">
@@ -344,6 +348,39 @@
           <button class="btn small" type="button" data-share-username><svg class="i"><use href="#i-share"/></svg><span data-i18n="shareUsername"></span></button>
         </div>
       </div>
+    </section>
+
+    <!-- Choosing people: "New group" (#/new-group) and "Add people" (#/group/<id>/add) — js/groups.js -->
+    <section id="screen-pick" class="screen" hidden>
+      <header class="topbar">
+        <button class="icon-btn" type="button" data-back data-i18n-aria="back"><svg class="i"><use href="#i-back"/></svg></button>
+        <h1 class="topbar-title" id="pick-title"></h1>
+        <button class="btn primary small" type="button" id="btn-pick-done" disabled></button>
+      </header>
+      <div class="scroll-area">
+        <div class="group-form" id="new-group-head">
+          <button class="group-photo-pick" type="button" id="new-group-photo" data-i18n-aria="changeGroupPhoto"></button>
+          <label class="field grow">
+            <input id="new-group-name" maxlength="60" autocomplete="off" data-i18n-placeholder="groupNamePlaceholder" data-i18n-aria="groupName">
+          </label>
+        </div>
+        <div class="chips" id="pick-chosen"></div>
+        <p class="pick-count" id="pick-count"></p>
+        <label class="search-box">
+          <svg class="i"><use href="#i-search"/></svg>
+          <input id="pick-search" type="search" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" data-i18n-placeholder="searchPeople" data-i18n-aria="searchPeople">
+        </label>
+        <ul id="pick-list" class="list"></ul>
+        <p id="pick-empty" class="hint" data-i18n="pickEmpty" hidden></p>
+      </div>
+    </section>
+
+    <!-- Group info (#/group/<id>) — js/groups.js -->
+    <section id="screen-group" class="screen" hidden>
+      <header class="topbar plain">
+        <button class="icon-btn" type="button" data-back data-i18n-aria="back"><svg class="i"><use href="#i-back"/></svg></button>
+      </header>
+      <div class="scroll-area" id="group-page"></div>
     </section>
 
     <!-- One conversation -->
@@ -486,6 +523,7 @@
   <input type="file" id="file-media" accept="image/*,video/*" multiple hidden>
   <input type="file" id="file-camera" accept="image/*" capture="environment" hidden>
   <input type="file" id="file-avatar" accept="image/*" hidden>
+  <input type="file" id="file-group-photo" accept="image/*" hidden>
 
   <script src="vendor/supabase.js"></script>
   <script type="module" src="js/app.js"></script>

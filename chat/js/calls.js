@@ -249,6 +249,7 @@ export async function startCall(conversationId, kind) {
     conv = getConversation(conversationId);
   }
   if (!conv) return toast(t("chatNotFound"));
+  if (conv.kind === "group") return toast(t("groupCallSoon"));   // part B of GROUP-PLAN.md
   if (conv.i_blocked) return toast(t("errBlockedCall"));
   if (active || pending) return toast(t("alreadyInCall"));
   const other = personOf(conv, "other_");

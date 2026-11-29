@@ -13,6 +13,10 @@ import { startCall } from "./calls.js";
 import { toggleBlock } from "./contacts.js";
 import { notifyMessage } from "./push.js";
 import { renderEmojiPanel } from "./emoji.js";
+import {
+  isGroup, groupAvatar, loadMembers, getMembers, personName, ensurePeople, seenBy, systemText, onMembersChange,
+  toggleMute, leave as leaveGroup,
+} from "./groups.js";
 
 /** @type {{ id: string, conv: object | null } | null} */
 let current = null;
@@ -28,6 +32,7 @@ let typingChannel = null;
 let typingTimer = null;
 let lastTypingSent = 0;
 let peerTyping = false;
+let typingName = "";   // groups: who is typing
 
 let replyTo = null;              // the message being answered (shown above the text box)
 let editing = null;              // my text message being edited
@@ -101,7 +106,13 @@ export function initChat() {
 
   $("#btn-voice-call").addEventListener("click", () => current?.conv && startCall(current.id, "audio"));
   $("#btn-video-call").addEventListener("click", () => current?.conv && startCall(current.id, "video"));
-  $("#chat-peer").addEventListener("click", () => current && (location.hash = `#/user/${current.id}`));
+  $("#chat-peer").addEventListener("click", () => current && (location.hash = isGroup(current.conv) ? `#/group/${current.id}` : `#/user/${current.id}`));
+  // a group's people changed (someone read, joined, left): ticks and names again
+  onMembersChange((id) => {
+    if (current?.id !== id) return;
+    renderHeader();
+    render();
+  });
   $("#btn-chat-more").addEventListener("click", chatMenu);
   $("#btn-unblock-bar").addEventListener("click", () => current?.conv && toggleBlock(current.conv));
 
@@ -199,6 +210,8 @@ export async function openChat(id) {
     return;
   }
   current.conv = conv;
+  if (isGroup(conv)) await loadMembers(id).catch(() => {});
+  if (token !== openToken) return;
   renderHeader();
   joinTyping(id);
 
@@ -219,6 +232,14 @@ export async function openChat(id) {
   scrollToBottom(false);
   markRead();
   loadReactions(data.map((m) => m.id));
+  knowNames(data);
+}
+
+/** Groups: names of people who left (or are named in group lines) — fetched once, then shown. */
+async function knowNames(rows) {
+  if (!isGroup(current?.conv)) return;
+  const ids = rows.flatMap((m) => [m.sender_id, ...(m.meta?.users || [])]);
+  if (await ensurePeople(ids)) render();
 }
 
 export function closeChat() {
@@ -237,8 +258,12 @@ export function closeChat() {
 
 function renderHeader() {
   const conv = current.conv;
-  $("#chat-avatar").replaceChildren(avatar(personOf(conv, "other_"), "sm", isOnline(conv.other_id)));
-  $("#chat-name").textContent = conv.other_display_name;
+  const group = isGroup(conv);
+  $("#chat-avatar").replaceChildren(group ? groupAvatar(conv, "sm") : avatar(personOf(conv, "other_"), "sm", isOnline(conv.other_id)));
+  $("#chat-name").textContent = group ? conv.title : conv.other_display_name;
+  // group calls come with part B of GROUP-PLAN.md
+  $("#btn-voice-call").hidden = group;
+  $("#btn-video-call").hidden = group;
   renderStatus();
   const blocked = Boolean(conv.i_blocked);
   $("#blocked-bar").hidden = !blocked;
@@ -252,6 +277,17 @@ function renderStatus() {
   const status = $("#chat-status");
   const conv = current.conv;
   status.className = "subtitle";
+  if (isGroup(conv)) {
+    if (peerTyping && typingName) {
+      status.textContent = t("nameTyping", { name: typingName });
+      status.classList.add("typing");
+    } else {
+      const list = getMembers(conv.id);
+      const here = list.filter((m) => m.user_id !== state.me.id && isOnline(m.user_id)).length;
+      status.textContent = t("membersCount", { n: list.length || conv.member_count || 0 }) + (here ? ` · ${t("onlineCount", { n: here })}` : "");
+    }
+    return;
+  }
   if (peerTyping) {
     status.textContent = t("typing");
     status.classList.add("typing");
@@ -266,6 +302,25 @@ function renderStatus() {
 function chatMenu() {
   const conv = current?.conv;
   if (!conv) return;
+  if (isGroup(conv)) {
+    openSheet({
+      title: conv.title,
+      items: [
+        { icon: "search", label: t("searchInChat"), onClick: openSearch },
+        { icon: "people", label: t("groupInfo"), onClick: () => (location.hash = `#/group/${conv.id}`) },
+        { icon: "person-add", label: t("addPeople"), onClick: () => (location.hash = `#/group/${conv.id}/add`) },
+        { icon: "bell", label: conv.muted ? t("unmuteGroup") : t("muteGroup"), onClick: () => toggleMute(conv).then(() => (current?.conv && (current.conv = getConversation(conv.id) || current.conv))) },
+        {
+          icon: "delete", label: t("deleteChat"), danger: true,
+          onClick: async () => {
+            if (await deleteChat(conv)) location.hash = "#/chats";
+          },
+        },
+        { icon: "logout", label: t("leaveGroup"), danger: true, onClick: () => leaveGroup(conv) },
+      ],
+    });
+    return;
+  }
   openSheet({
     title: conv.other_display_name,
     items: [
@@ -294,6 +349,7 @@ function joinTyping(id) {
     .on("broadcast", { event: "typing" }, ({ payload }) => {
       if (payload?.user === state.me.id) return;
       peerTyping = true;
+      typingName = personName(payload?.user) || payload?.name || "";
       renderStatus();
       clearTimeout(typingTimer);
       typingTimer = setTimeout(() => {
@@ -315,7 +371,7 @@ function sendTyping() {
   const now = Date.now();
   if (now - lastTypingSent < 2500) return;
   lastTypingSent = now;
-  typingChannel.send({ type: "broadcast", event: "typing", payload: { user: state.me.id } }).catch(() => {});
+  typingChannel.send({ type: "broadcast", event: "typing", payload: { user: state.me.id, name: state.me.display_name } }).catch(() => {});
 }
 
 // ---------------------------------------------------------------------
@@ -328,6 +384,10 @@ export function handleChange(payload) {
   const wasNearBottom = isNearBottom();
   merge([row]);
   render();
+  if (isGroup(current.conv)) {
+    if (row.kind === "system" && payload.eventType === "INSERT") loadMembers(current.id).then(() => (renderHeader(), render()), () => {});
+    knowNames([row]);
+  }
   if (payload.eventType === "INSERT" && row.sender_id !== state.me.id) {
     peerTyping = false;
     renderStatus();
@@ -581,7 +641,7 @@ function dropLocal(id) {
 
 function openMessageMenu(id) {
   const message = messages.find((m) => m.id === id);
-  if (!message) return;
+  if (!message || message.kind === "system") return;
   const mine = message.sender_id === state.me.id;
   const deleted = message.meta?.deleted;
   const items = [];
@@ -611,6 +671,9 @@ function openMessageMenu(id) {
       danger: true,
       onClick: () => (uploads.has(id) ? uploads.get(id).abort() : dropLocal(id)),
     });
+  }
+  if (mine && isGroup(current?.conv) && settled && !deleted) {
+    items.push({ icon: "checks", label: t("seenBy"), onClick: () => showSeenBy(message) });
   }
   if (mine && !deleted && message.kind !== "call" && !message.pending && !message.failed) {
     items.push({ icon: "delete", label: t("deleteForEveryone"), danger: true, onClick: () => deleteMessage(message) });
@@ -720,7 +783,8 @@ function merge(rows) {
 
 function signature(m) {
   const quoted = m.reply_to ? messages.find((x) => x.id === m.reply_to) : null;
-  return [m.kind, m.meta?.deleted ? "d" : "", m.meta?.expired ? "e" : "", m.local ? `l${m.local.url || ""}` : m.media_path || "",
+  const who = isGroup(current?.conv) ? (m.kind === "system" ? systemText(m) : personName(m.sender_id)) : "";
+  return [who, m.kind, m.meta?.deleted ? "d" : "", m.meta?.expired ? "e" : "", m.local ? `l${m.local.url || ""}` : m.media_path || "",
     m.meta?.status || "", m.body || "", m.edited_at || "", m.reply_to ? `q${quoted ? snippet(quoted) : "-"}` : "",
     reactionKey(m.id)].join("|");
 }
@@ -730,7 +794,7 @@ function render() {
   const list = $("#message-list");
   $("#load-older").hidden = !hasOlder;
   if (!messages.length) {
-    const name = current.conv?.other_display_name ?? "";
+    const name = isGroup(current.conv) ? current.conv.title : current.conv?.other_display_name ?? "";
     // like Messenger: tapping the waving hand sends it as the first message
     const wave = el("button", { class: "wave", type: "button", "aria-label": t("sendWave"), title: t("sendWave"), onclick: () => sendBody("👋") }, "👋");
     list.replaceChildren(el("div", { class: "chat-empty" }, wave, t("sayHello", { name })));
@@ -751,8 +815,8 @@ function render() {
       nodes.set(message.id, node);
     }
     updateMessage(node, message);
-    const grouped = !newDay && previous.sender_id === message.sender_id && previous.kind !== "call" &&
-      message.kind !== "call" && date - new Date(previous.created_at) < 5 * 60 * 1000;
+    const grouped = !newDay && previous.sender_id === message.sender_id && !["call", "system"].includes(previous.kind) &&
+      !["call", "system"].includes(message.kind) && date - new Date(previous.created_at) < 5 * 60 * 1000;
     node.classList.toggle("grouped", grouped);
     items.push(node);
     previous = message;
@@ -764,12 +828,19 @@ function render() {
 }
 
 function buildMessage(message) {
+  if (message.kind === "system") {
+    return el("div", { class: "msg system", dataset: { id: message.id } }, el("span", { class: "system-line" }, systemText(message)));
+  }
   const mine = message.sender_id === state.me.id;
   const deleted = message.meta?.deleted;
   const isMedia = (message.kind === "image" || message.kind === "video") && !deleted;
   const jumbo = message.kind === "text" && !deleted && isEmojiOnly(message.body);
   const bubble = el("div", { class: `bubble ${isMedia ? "media" : ""}` });
   const node = el("div", { class: `msg ${mine ? "mine" : "theirs"} ${jumbo ? "jumbo" : ""}`, dataset: { id: message.id } }, bubble);
+  if (!mine && isGroup(current?.conv)) {
+    // who wrote it (hidden on the next messages of the same person: .msg.grouped)
+    node.insertBefore(el("div", { class: "sender", style: { color: senderColor(message.sender_id) } }, personName(message.sender_id) || t("someone")), bubble);
+  }
 
   if (message.reply_to && !deleted) {
     const original = messages.find((m) => m.id === message.reply_to);
@@ -788,7 +859,7 @@ function buildMessage(message) {
   } else if (message.kind === "text") {
     bubble.append(el("div", { class: "text" }, linkify(message.body || "")));
   } else if (isMedia) {
-    const title = `${mine ? t("you") : current.conv?.other_display_name || ""} · ${formatTime(new Date(message.created_at))}`;
+    const title = `${senderName(message)} · ${formatTime(new Date(message.created_at))}`;
     bubble.append(mediaContent(message, () => openViewer(message, title)));
   } else if (message.kind === "call") {
     bubble.append(callRecord(message, mine));
@@ -861,10 +932,13 @@ const STATUS_ICON = { pending: "clock", sent: "check", read: "checks", failed: "
 const STATUS_TEXT = { pending: "sending", sent: "sent", read: "read", failed: "failedTapRetry" };
 
 function updateMessage(node, message) {
-  node.querySelector(".meta time").textContent = formatTime(new Date(message.created_at));
+  const time = node.querySelector(".meta time");
+  if (!time) return;   // a group line
+  time.textContent = formatTime(new Date(message.created_at));
   const status = node.querySelector(".status");
   if (!status) return;
-  const s = message.failed ? "failed" : message.pending ? "pending" : message.read_at ? "read" : "sent";
+  const read = isGroup(current?.conv) ? seenBy(current.id, message).length > 0 : Boolean(message.read_at);
+  const s = message.failed ? "failed" : message.pending ? "pending" : read ? "read" : "sent";
   if (status.dataset.s === s) return;
   status.dataset.s = s;
   status.replaceChildren(icon(STATUS_ICON[s]));
@@ -877,11 +951,29 @@ function updateMessage(node, message) {
 // ---------------------------------------------------------------------
 
 function canReply(message) {
-  return Boolean(message) && !message.pending && !message.failed && !message.local && !message.meta?.deleted && message.kind !== "call";
+  return Boolean(message) && !message.pending && !message.failed && !message.local && !message.meta?.deleted && !["call", "system"].includes(message.kind);
 }
 
 function senderName(message) {
-  return message.sender_id === state.me.id ? t("you") : current?.conv?.other_display_name || "";
+  if (message.sender_id === state.me.id) return t("you");
+  return isGroup(current?.conv) ? personName(message.sender_id) || t("someone") : current?.conv?.other_display_name || "";
+}
+
+/** A steady colour per person for their name in a group. */
+const SENDER_COLORS = ["#e8590c", "#2f9e44", "#1c7ed6", "#ae3ec9", "#d6336c", "#0c8599", "#f08c00", "#5f3dc4"];
+function senderColor(userId) {
+  let hash = 0;
+  for (const ch of userId || "") hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return SENDER_COLORS[hash % SENDER_COLORS.length];
+}
+
+/** "Seen by Mom, Dad" for my message in a group. */
+function showSeenBy(message) {
+  const list = seenBy(current.id, message);
+  openSheet({
+    title: list.length ? t("seenByCount", { n: list.length }) : t("seenByNobody"),
+    items: list.map((m) => ({ icon: "checks", label: m.name, onClick: () => {} })),
+  });
 }
 
 /** A short line about a message: its text, or "📷 Photo", "🎤 Voice message" … */
@@ -1159,7 +1251,7 @@ function openForward(message) {
   if (!targets.length) return toast(t("noChatsToForward"));
   openSheet({
     title: t("forwardTo"),
-    items: targets.map((c) => ({ icon: "forward", label: c.other_display_name, onClick: () => forwardTo(c, message) })),
+    items: targets.map((c) => ({ icon: isGroup(c) ? "people" : "forward", label: isGroup(c) ? c.title : c.other_display_name, onClick: () => forwardTo(c, message) })),
   });
 }
 

@@ -160,8 +160,17 @@ export async function uploadAvatar(userId, file) {
 
 export async function removeOldAvatars(userId, keepPath = "") {
   const { data } = await sb.storage.from("avatars").list(userId, { limit: 100 });
-  const old = (data || []).map((f) => `${userId}/${f.name}`).filter((p) => p !== keepPath);
+  // only my old profile photos (group photos live in the same folder and must stay)
+  const old = (data || []).filter((f) => f.name.startsWith("avatar-")).map((f) => `${userId}/${f.name}`).filter((p) => p !== keepPath);
   if (old.length) await sb.storage.from("avatars").remove(old);
+}
+
+/** A group photo: shrunk, kept in my avatars folder (public like profile photos). Returns its address. */
+export async function uploadGroupPhoto(file) {
+  const { blob } = await compressImage(file, 512, 0.86);
+  const path = `${state.me.id}/group-${Date.now()}.jpg`;
+  await uploadFile("avatars", path, blob, "image/jpeg");
+  return directUrl(sb.storage.from("avatars").getPublicUrl(path).data.publicUrl);
 }
 
 export async function removeMediaFiles(paths) {
