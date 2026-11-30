@@ -36,9 +36,12 @@ export function onMembersChange(fn) {
 const fire = (id) => listeners.forEach((fn) => fn(id));
 
 export async function loadMembers(conversationId) {
+  // the member's own profile (by user_id): conversation_members links to profiles twice (user_id and
+  // added_by), and without saying which, the server answers "300 Multiple Choices" — no members at all
+  // (found on the live app 2026-11-30)
   const { data, error } = await sb
     .from("conversation_members")
-    .select("user_id, is_admin, joined_at, last_read_at, muted, profiles(id, username, display_name, avatar_url)")
+    .select("user_id, is_admin, joined_at, last_read_at, muted, profiles:profiles!conversation_members_user_id_fkey(id, username, display_name, avatar_url)")
     .eq("conversation_id", conversationId);
   if (error) throw error;
   const list = (data || []).map((m) => {
