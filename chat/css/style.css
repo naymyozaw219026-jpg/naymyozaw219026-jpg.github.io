@@ -905,7 +905,10 @@ html.is-offline .screen { top: calc(32px + env(safe-area-inset-top)); }
   color: #fff;
   overflow: hidden;
 }
-.remote-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+.remote-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; transition: filter 0.3s; }
+/* their picture stopped (they left the app for a moment, the line dropped): the last one stays, dimmed,
+   and a small note above the buttons says why (js/calls.js updateLayout) */
+.call-screen.paused .remote-video { filter: brightness(0.6) blur(2px); }
 .call-backdrop { position: absolute; inset: 0; background: var(--gradient-hero); }
 .call-backdrop.blur-photo { background-size: cover; background-position: center; filter: blur(30px) brightness(0.55); transform: scale(1.2); }
 .call-screen.has-video .call-backdrop { display: none; }

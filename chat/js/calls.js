@@ -48,6 +48,8 @@ export function initCalls() {
   $("#call-bar").addEventListener("click", restoreCall);
   initPipDrag();
   document.addEventListener("visibilitychange", onAppVisibility);
+  window.addEventListener("online", onNetworkChange);
+  navigator.connection?.addEventListener?.("change", onNetworkChange);
   $("#btn-accept").addEventListener("click", () => acceptIncoming());
   $("#incoming-media-help").addEventListener("click", () => showMediaHelp());
   $("#btn-decline").addEventListener("click", () => declineIncoming());
@@ -341,7 +343,9 @@ export async function startCall(conversationId, kind) {
   try {
     const offer = await a.pc.createOffer();
     await a.pc.setLocalDescription(offer);
-    await sendSignal(a, "offer", { type: offer.type, sdp: offer.sdp });
+    a.offerSeq = 1;
+    a.lastOfferAt = Date.now();
+    await sendSignal(a, "offer", { type: offer.type, sdp: offer.sdp, n: a.offerSeq });
   } catch (error) {
     console.error(error);
     endWith("failed");
@@ -366,6 +370,8 @@ function newCall(call, role, other, stream) {
     ended: false, wakeLock: null, restartTimer: null, restarted: 0, connectTimer: null, qualityTimer: null, weak: false,
     remoteCam: false, remoteCamSeen: false, remoteCamOff: false, videoStalled: false, away: false, remoteAway: false, videoWatch: null, audioSender: null, routes: null, speakerOn: false, busy: false,
     pollTimer: null, slowTimer: null, lastSignal: 0, savedAt: 0,
+    // the line dropped during the call (see lineLost): since when, tries so far, my offers (numbered)
+    lostAt: 0, retries: 0, retryTimer: null, offerSeq: 0, lastOfferAt: 0, nudgedAt: 0,
   };
 }
 
@@ -521,6 +527,7 @@ function subscribeSignals(a) {
         event: "INSERT", schema: "public", table: "call_signals", filter: `call_id=eq.${a.call.id}`,
       }, (payload) => onSignal(a, payload.new))
       .on("broadcast", { event: "camera" }, (message) => onRemoteCamera(a, message.payload))
+      .on("broadcast", { event: "reconnect" }, (message) => onReconnectAsk(a, message.payload))
       .subscribe((status) => {
         if (status === "SUBSCRIBED") {
           clearTimeout(done);
@@ -545,10 +552,18 @@ async function fetchSignals(a) {
   if (active !== a || a.ended) return;
   const { data } = await sb.from("call_signals").select("*").eq("call_id", a.call.id)
     .neq("sender_id", state.me.id).gt("id", a.lastSignal).order("id");
-  for (const signal of data || []) {
+  const list = data || [];
+  // Back after the line was gone a while: the caller may have sent several new offers meanwhile —
+  // only the newest one counts (answering the older ones would only cross it).
+  let newest = -1;
+  list.forEach((signal, i) => {
+    if (signal.type === "offer" && !signal.to_user) newest = i;
+  });
+  list.forEach((signal, i) => {
     if (signal.id > a.lastSignal) a.lastSignal = signal.id;
+    if (!a.group && signal.type === "offer" && !signal.to_user && i < newest) return a.seen.add(signal.id);
     onSignal(a, signal);
-  }
+  });
 }
 
 /**
@@ -592,16 +607,22 @@ async function handleSignal(a, signal) {
   if (!pc || a.ended) return;
   if (signal.type === "offer") {
     // first offer, or a new one after the network changed (ICE restart)
-    await pc.setRemoteDescription(signal.payload);
+    const { type, sdp, n } = signal.payload || {};
+    a.lastOfferAt = Date.now();
+    await pc.setRemoteDescription({ type, sdp });
     a.remoteSet = true;
     await enableVideoSlot(pc, a.local);
     await flushCandidates(pc, a.pendingCandidates);
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
-    await sendSignal(a, "answer", { type: answer.type, sdp: answer.sdp });
+    // n: which offer this answers (the caller may have sent a newer one meanwhile).
+    // Not waited for: on a bad line sending can take long, and a newer offer shouldn't wait behind it.
+    sendSignal(a, "answer", n ? { type: answer.type, sdp: answer.sdp, n } : { type: answer.type, sdp: answer.sdp });
   } else if (signal.type === "answer") {
     if (pc.signalingState !== "have-local-offer") return;
-    await pc.setRemoteDescription(signal.payload);
+    const { type, sdp, n } = signal.payload || {};
+    if (n && a.offerSeq && n !== a.offerSeq) return;   // the answer to an older offer of mine: a newer one is on its way
+    await pc.setRemoteDescription({ type, sdp });
     a.remoteSet = true;
     await flushCandidates(pc, a.pendingCandidates);
   } else if (signal.type === "candidate") {
@@ -635,6 +656,7 @@ function onConnectionState(a, connectionState) {
     clearTimeout(a.restartTimer);
     clearTimeout(a.connectTimer);
     clearTimeout(a.slowTimer);
+    lineBack(a);
     stopRinging();
     $("#call-screen").classList.remove("ringing");
     tuneSenders(a);
@@ -651,20 +673,101 @@ function onConnectionState(a, connectionState) {
     sendCameraState(a);
     updateLayout(a);
     refreshStatus(a);
+  } else if (a.startedAt && (connectionState === "disconnected" || connectionState === "failed")) {
+    // during the call: never given up because of the line — only hanging up ends a call
+    lineLost(a);
+    updateLayout(a);
+    refreshStatus(a);
   } else if (connectionState === "disconnected") {
     setStatus(t("reconnecting"));
     updateLayout(a);
     clearTimeout(a.restartTimer);
     a.restartTimer = setTimeout(() => restartIce(a), 4000);
   } else if (connectionState === "failed") {
+    // still setting up (never connected): a couple of tries, then "could not connect"
     if (a.role === "caller" && a.restarted < 2) {
       restartIce(a);
     } else {
       clearTimeout(a.restartTimer);
       a.restartTimer = setTimeout(() => {
-        if (active === a && a.pc?.connectionState !== "connected") endWith("failed");
+        if (active === a && !a.startedAt && a.pc?.connectionState !== "connected") endWith("failed");
       }, 15000);
     }
+  }
+}
+
+// --- the line dropped during the call ---
+// Only hanging up ends a call (the user, 2026-11-30: "don't let a bad line drop the call — only when
+// someone hangs up"). The caller sends a new offer (ICE restart) again and again: 4 s after the line
+// went, then 8, 12, 16 s later and every 20 s after that — at once when the network comes back here
+// or the other phone says it is back. Never while a try is still under way (on a slow line that takes
+// 10–20 s). The other phone waits for those offers (its own would cross them) and meanwhile says
+// "I'm here, send me one" now and then — a broadcast, so it costs the database nothing.
+
+function lineLost(a) {
+  if (!a.lostAt) a.lostAt = Date.now();
+  clearTimeout(a.restartTimer);   // (the setting-up retries)
+  if (!a.retryTimer) a.retryTimer = setInterval(() => retryLine(a), 2000);
+}
+
+function lineBack(a) {
+  clearInterval(a.retryTimer);
+  a.retryTimer = null;
+  a.lostAt = 0;
+  a.retries = 0;
+}
+
+/** now: the network just came back (here or on the other phone) — no need to wait for the next round */
+function retryLine(a, now = false) {
+  if (active !== a || a.ended || a.group || !a.pc || !a.lostAt) return;
+  const connection = a.pc.connectionState;
+  if (connection === "connected") return lineBack(a);
+  const trying = connection === "connecting" || connection === "new";   // a try is under way: let it finish
+  const since = Date.now() - Math.max(a.lostAt, a.lastOfferAt);
+  if (a.role === "caller") {
+    const wait = trying ? 25000 : now ? 2500 : Math.min(roundCap(a.lostAt), 4000 * (a.retries + 1));
+    if (since < wait) return;
+    a.retries++;
+    restartIce(a);
+  } else if (!trying && since > 8000 && (now || Date.now() - a.nudgedAt > 6000)) {
+    askForOffer(a);
+  }
+}
+
+/** The longest wait between tries: 20 s — once the line has been gone 2 minutes, 60 s (the phone may be
+ *  off; a network coming back still brings a try at once, see onNetworkChange / askForOffer). */
+function roundCap(lostAt) {
+  return Date.now() - lostAt > 120000 ? 60000 : 20000;
+}
+
+/** "I'm (back) here — send me a new offer" (to: whom, in a group call) */
+function askForOffer(a, to = null, peer = a) {
+  if (!a.channel || a.channel.state !== "joined") return;
+  peer.nudgedAt = Date.now();
+  a.channel.send({ type: "broadcast", event: "reconnect", payload: { from: state.me.id, to } }).catch?.(() => {});
+}
+
+function onReconnectAsk(a, payload) {
+  if (active !== a || a.ended || !payload?.from) return;
+  if (a.group) {
+    if (payload.to !== state.me.id) return;
+    const peer = a.peers.get(payload.from);
+    if (peer && !peer.connected) retryPeer(a, peer, true);
+    return;
+  }
+  if (a.role !== "caller" || !a.startedAt || !a.pc || a.pc.connectionState === "connected") return;
+  lineLost(a);
+  retryLine(a, true);
+}
+
+/** The phone's network is back, or changed (Wi-Fi <-> mobile data): where the line is gone, try at once. */
+function onNetworkChange() {
+  const a = active;
+  if (!a || a.ended || !a.startedAt) return;
+  if (a.group) {
+    for (const peer of a.peers.values()) if (!peer.closed && !peer.connected) retryPeer(a, peer, true);
+  } else if (a.lostAt) {
+    retryLine(a, true);
   }
 }
 
@@ -740,13 +843,15 @@ function waitForConnection(a) {
   }, Math.min(12000, CONFIG.CONNECT_SECONDS * 400));
 }
 
-/** The line under the name once the call runs: reconnecting > weak line > their video stopped. */
+/** The short line once the call runs: reconnecting > they left the app > weak line > their video stopped.
+ *  (With their picture on screen it is a small note above the buttons, otherwise under their name.) */
 function refreshStatus(a) {
   if (active !== a || !a.startedAt) return;   // before that the steps say what happens (Calling…, Connecting…)
   if (a.group) return setStatus(a.weak ? t("weakConnection") : "");   // the rest shows on each person's picture
   const connection = a.pc?.connectionState;
-  setStatus(connection === "disconnected" || connection === "failed" ? t("reconnecting")
-    : a.remoteAway ? t("theyLeftApp", { name: a.other.name })
+  setStatus(a.lostAt || connection === "disconnected" || connection === "failed" ? t("reconnecting")
+    // left the app: only their picture stops (the sound goes on) — nothing to say in a voice call
+    : a.remoteAway ? (a.remoteCamSeen && !a.remoteCamOff ? t("theyStepOut") : "")
     : a.videoStalled ? t("videoPaused")
     : a.weak ? t("weakConnection")
     : a.remoteCamOff && a.remoteCamSeen ? t("theirCameraOff")
@@ -754,19 +859,23 @@ function refreshStatus(a) {
     : "");
 }
 
-/** After a network change (Wi-Fi <-> mobile data): the caller renegotiates the connection. */
-async function restartIce(a) {
+/** After a network change (Wi-Fi <-> mobile data): the caller renegotiates the connection.
+ *  In line with the signals (an answer arriving meanwhile is handled first); sending isn't waited
+ *  for — on a bad line that can take long, and the next signals shouldn't wait behind it. */
+function restartIce(a) {
   if (active !== a || a.ended || a.role !== "caller" || !a.pc) return;
   if (a.pc.connectionState === "connected") return;
   a.restarted++;
-  try {
-    a.pc.restartIce?.();
-    const offer = await a.pc.createOffer({ iceRestart: true });
-    await a.pc.setLocalDescription(offer);
-    await sendSignal(a, "offer", { type: offer.type, sdp: offer.sdp });
-  } catch (error) {
-    console.warn(error);
-  }
+  a.lastOfferAt = Date.now();
+  a.chain = a.chain.then(async () => {
+    const pc = a.pc;
+    if (active !== a || a.ended || !pc || pc.connectionState === "connected") return;
+    pc.restartIce?.();
+    const offer = await pc.createOffer({ iceRestart: true });
+    await pc.setLocalDescription(offer);
+    a.offerSeq++;
+    sendSignal(a, "offer", { type: offer.type, sdp: offer.sdp, n: a.offerSeq });
+  }).catch((error) => console.warn(error));
 }
 
 function onActiveUpdate(call) {
@@ -860,6 +969,7 @@ function finish(message) {
   clearTimeout(a.slowTimer);
   clearTimeout(a.pollTimer);
   clearInterval(a.qualityTimer);
+  clearInterval(a.retryTimer);
   forgetCall();
   syncBackGuard();
   hideTalkingNotice();
@@ -875,7 +985,7 @@ function finish(message) {
   if (barConv) setTimeout(() => updateJoinBar(barConv), 1500);   // the call may go on without me
 
   const screen = $("#call-screen");
-  screen.classList.remove("has-video", "ringing");
+  screen.classList.remove("has-video", "paused", "ringing");
   $("#btn-call-add").hidden = true;
   setStatus(message);
   if (minimized) {
@@ -1257,8 +1367,14 @@ function updateLayout(a) {
     $("#btn-call-flip").hidden = !a.camOn;
     return renderGrid(a);
   }
-  const connected = a.pc?.connectionState === "connected";
-  $("#call-screen").classList.toggle("has-video", connected && a.remoteCam);
+  const live = a.pc?.connectionState === "connected" && a.remoteCam;
+  // Their picture stopped while their camera is on (they left the app for a moment, the line dropped,
+  // a long stall): the last one stays, dimmed, with a small note above the buttons — no big text in
+  // the middle (the user, 2026-11-30). Their photo in the middle only when their camera is off.
+  const paused = !live && a.remoteCamSeen && !a.remoteCamOff;
+  const screen = $("#call-screen");
+  screen.classList.toggle("has-video", live || paused);
+  screen.classList.toggle("paused", paused);
   $("#local-video").hidden = !a.camOn;
   $("#btn-call-flip").hidden = !a.camOn;
   placePip();
@@ -1856,9 +1972,11 @@ function becomeGroup(a) {
   clearTimeout(a.connectTimer);
   a.connectTimer = null;
   clearTimeout(a.restartTimer);
+  lineBack(a);   // from now on watchGroup keeps the connections going (retryPeer)
   const legacy = a.pc && {
     id: a.other.id, pc: a.pc, remote: a.remote, remoteSet: a.remoteSet, pendingCandidates: a.pendingCandidates,
     chain: a.chain, offerer: a.role === "caller", legacy: true, restarted: a.restarted, restartTimer: null,
+    offerSeq: a.offerSeq, lastOfferAt: a.lastOfferAt, lostAt: 0, retries: 0, nudgedAt: 0,
     audioSender: a.audioSender, frames: 0, lastFrameAt: a.remoteCam ? Date.now() : 0, remoteCam: a.remoteCam,
     remoteCamOff: a.remoteCamOff, remoteAway: a.remoteAway, remoteMic: true,
     connected: a.pc.connectionState === "connected", closed: false, audio: null,
@@ -1872,7 +1990,7 @@ function becomeGroup(a) {
   $("#remote-audio").srcObject = null;
   $("#remote-video").srcObject = null;
   const screen = $("#call-screen");
-  screen.classList.remove("has-video");
+  screen.classList.remove("has-video", "paused");
   screen.classList.add("group");
   if (legacy) {
     a.legacyId = legacy.id;
@@ -1999,7 +2117,8 @@ function createPeer(a, userId, offerer) {
   const pc = new RTCPeerConnection({ iceServers: a.iceList || STUN_ONLY });
   const peer = {
     id: userId, pc, remote: null, remoteSet: false, pendingCandidates: [], chain: Promise.resolve(), offerer, legacy: false,
-    restarted: 0, restartTimer: null, audioSender: null, frames: 0, lastFrameAt: 0, remoteCam: false, remoteCamOff: false,
+    restarted: 0, restartTimer: null, offerSeq: 0, lastOfferAt: 0, lostAt: 0, retries: 0, nudgedAt: 0,
+    audioSender: null, frames: 0, lastFrameAt: 0, remoteCam: false, remoteCamOff: false,
     remoteAway: false, remoteMic: true, connected: false, closed: false, audio: null,
   };
   a.local.getTracks().forEach((track) => {
@@ -2031,8 +2150,10 @@ function offerTo(a, userId) {
   queuePeer(a, peer, async () => {
     const offer = await peer.pc.createOffer();
     await peer.pc.setLocalDescription(offer);
+    peer.offerSeq = 1;
+    peer.lastOfferAt = Date.now();
     // fresh: a new connection (they replace any old one they still have with me)
-    await sendSignal(a, "offer", { type: offer.type, sdp: offer.sdp, fresh: true }, userId);
+    await sendSignal(a, "offer", { type: offer.type, sdp: offer.sdp, fresh: true, n: peer.offerSeq }, userId);
   });
 }
 
@@ -2077,17 +2198,20 @@ async function handlePeerSignal(a, peer, signal) {
   const pc = peer.pc;
   const to = peer.legacy ? null : peer.id;
   if (signal.type === "offer") {
-    const { type, sdp } = signal.payload || {};
+    const { type, sdp, n } = signal.payload || {};
+    peer.lastOfferAt = Date.now();
     await pc.setRemoteDescription({ type, sdp });
     peer.remoteSet = true;
     await enableVideoSlot(pc, a.local);
     await flushCandidates(pc, peer.pendingCandidates);
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
-    await sendSignal(a, "answer", { type: answer.type, sdp: answer.sdp }, to);
+    sendSignal(a, "answer", n ? { type: answer.type, sdp: answer.sdp, n } : { type: answer.type, sdp: answer.sdp }, to);   // (not waited for)
   } else if (signal.type === "answer") {
     if (pc.signalingState !== "have-local-offer") return;
-    await pc.setRemoteDescription(signal.payload);
+    const { type, sdp, n } = signal.payload || {};
+    if (n && peer.offerSeq && n !== peer.offerSeq) return;   // the answer to an older offer of mine
+    await pc.setRemoteDescription({ type, sdp });
     peer.remoteSet = true;
     await flushCandidates(pc, peer.pendingCandidates);
   } else if (signal.type === "candidate") {
@@ -2102,6 +2226,8 @@ function onPeerState(a, peer) {
   if (connection === "connected") {
     peer.connected = true;
     clearTimeout(peer.restartTimer);
+    peer.lostAt = 0;
+    peer.retries = 0;
     if (!a.startedAt) {
       a.startedAt = Date.now();
       clearTimeout(a.connectTimer);
@@ -2118,6 +2244,11 @@ function onPeerState(a, peer) {
     tuneSenders(a);
     rememberCall(a);
     sendCameraState(a);
+  } else if (a.startedAt && (connection === "disconnected" || connection === "failed")) {
+    // during the call: watchGroup keeps trying (retryPeer) until that person leaves or I hang up
+    peer.connected = false;
+    clearTimeout(peer.restartTimer);
+    if (!peer.lostAt) peer.lostAt = Date.now();
   } else if (connection === "disconnected") {
     peer.connected = false;
     clearTimeout(peer.restartTimer);
@@ -2133,12 +2264,33 @@ function onPeerState(a, peer) {
 function restartPeer(a, peer) {
   if (active !== a || a.ended || peer.closed || !peer.offerer || peer.pc.connectionState === "connected") return;
   peer.restarted++;
+  peer.lastOfferAt = Date.now();
   queuePeer(a, peer, async () => {
     peer.pc.restartIce?.();
     const offer = await peer.pc.createOffer({ iceRestart: true });
     await peer.pc.setLocalDescription(offer);
-    await sendSignal(a, "offer", { type: offer.type, sdp: offer.sdp }, peer.legacy ? null : peer.id);
+    peer.offerSeq = (peer.offerSeq || 0) + 1;
+    // not waited for (a bad line): the signals for this connection shouldn't wait behind it
+    sendSignal(a, "offer", { type: offer.type, sdp: offer.sdp, n: peer.offerSeq }, peer.legacy ? null : peer.id);
   });
+}
+
+/** A connection of a group call that isn't (or no longer) through — the same rules as lineLost/retryLine:
+ *  the side that offered tries again and again, the other side asks for that now and then. */
+function retryPeer(a, peer, now = false) {
+  if (active !== a || a.ended || !a.startedAt || peer.closed || peer.connected) return;
+  if (!peer.lostAt) peer.lostAt = Date.now();
+  const connection = peer.pc.connectionState;
+  const trying = connection === "connecting" || connection === "new";
+  const since = Date.now() - Math.max(peer.lostAt, peer.lastOfferAt || 0);
+  if (peer.offerer) {
+    const wait = trying ? 25000 : now ? 2500 : Math.min(roundCap(peer.lostAt), 4000 * ((peer.retries || 0) + 1));
+    if (since < wait) return;
+    peer.retries = (peer.retries || 0) + 1;
+    restartPeer(a, peer);
+  } else if (!trying && since > 8000 && (now || Date.now() - (peer.nudgedAt || 0) > 6000)) {
+    askForOffer(a, peer.id, peer);
+  }
 }
 
 function closePeer(a, peer, redraw = true) {
@@ -2233,6 +2385,8 @@ async function watchGroup(a) {
     tuneSenders(a);
   }
   if (changed) renderGrid(a);
+  // a line that dropped (or never came through) during the call: keep trying — only leaving ends it
+  if (a.startedAt) for (const peer of a.peers.values()) if (!peer.closed && !peer.connected) retryPeer(a, peer);
   checkAlone(a);
 }
 
