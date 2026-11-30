@@ -940,6 +940,68 @@ html.is-offline .screen { top: calc(32px + env(safe-area-inset-top)); }
   background: rgb(0 0 0 / 0.28); color: #fff;
 }
 .call-minimize .i { width: 28px; height: 28px; }
+/* ➕👤 add people (top right, like Messenger) */
+.call-add {
+  position: absolute; top: calc(10px + env(safe-area-inset-top)); right: 10px; z-index: 5;
+  width: 44px; height: 44px; border: 0; border-radius: 50%; display: grid; place-items: center;
+  background: rgb(0 0 0 / 0.28); color: #fff;
+}
+.call-add[hidden] { display: none; }
+.call-add .i { width: 26px; height: 26px; }
+/* the name at the top: group calls, and a one-to-one call while the video fills the screen */
+.call-title { display: none; margin: 0 auto; max-width: calc(100% - 100px); font-weight: 800; font-size: 1.05rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 4px rgb(0 0 0 / 0.5); }
+.call-screen.group .call-title, .call-screen.has-video .call-title { display: block; }
+.call-screen.group .call-top { padding-top: calc(12px + env(safe-area-inset-top)); }
+.call-screen.group .call-timer { font-size: 0.9rem; font-weight: 600; opacity: 0.9; }
+
+/* ---------- group calls (web 1.5.0): everyone in a grid ---------- */
+.call-grid { display: none; }
+.call-screen.group .call-center, .call-screen.group .remote-video, .call-screen.group .local-video { display: none; }
+.call-screen.group .call-grid {
+  display: grid; position: absolute; z-index: 1; gap: 6px;
+  left: 8px; right: 8px; top: calc(66px + env(safe-area-inset-top)); bottom: calc(124px + env(safe-area-inset-bottom));
+  grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr);
+}
+.call-screen.group .call-grid:is([data-count="3"], [data-count="4"], [data-count="5"], [data-count="6"], [data-count="7"], [data-count="8"]) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+/* an odd number: the last one gets the whole row */
+.call-screen.group .call-grid:is([data-count="3"], [data-count="5"], [data-count="7"]) .tile:last-child { grid-column: span 2; }
+/* "Calling…", "Weak connection…": the grid makes room for the line above the buttons */
+.call-screen.group:has(.call-note:not(:empty)) .call-grid { bottom: calc(170px + env(safe-area-inset-bottom)); }
+.tile { position: relative; min-height: 0; border-radius: 16px; overflow: hidden; background: rgb(255 255 255 / 0.08);
+  display: grid; place-items: center; transition: box-shadow 0.2s; }
+.tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; display: none; }
+.tile.video video { display: block; }
+.tile.mine video { transform: scaleX(-1); }
+.tile.mine.back-camera video { transform: none; }
+.tile.video .tile-face { display: none; }
+.tile-face .avatar { width: min(84px, 20vw, 14vh); height: min(84px, 20vw, 14vh); font-size: min(2rem, 7vw); }
+.tile-name { position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px); display: flex; align-items: center; gap: 4px;
+  padding: 3px 10px; border-radius: 999px; background: rgb(0 0 0 / 0.45); font-size: 0.8rem; font-weight: 700;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile-name .i { width: 14px; height: 14px; flex: none; color: #fca5a5; }
+.tile-note { position: absolute; top: 8px; left: 8px; right: 8px; text-align: center; font-size: 0.78rem; font-weight: 600; opacity: 0.9;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 0.6); }
+.tile-note:empty { display: none; }
+.tile.ringing .tile-face { animation: tile-ring 1.6s ease-in-out infinite; }
+@keyframes tile-ring { 50% { opacity: 0.45; } }
+.tile.speaking { box-shadow: inset 0 0 0 3px #22c55e; }
+.peer-audio { display: none; }
+.call-screen.group .call-note:not(:empty) { display: block; }
+/* people to add to a call */
+.add-people-list { max-height: min(52vh, 420px); overflow-y: auto; margin: 4px -12px 0; }
+.add-people-list .row { width: 100%; border: 0; background: none; color: inherit; text-align: left; padding: 8px 12px; gap: 12px; }
+.add-people-list .row-name { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.add-people-list .row.pick:not(.on) .tick .i { visibility: hidden; }
+/* "A group call is going on — Join" at the top of a group chat */
+.group-call-bar { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 16px; border: 0;
+  background: #16a34a; color: #fff; font-weight: 700; font-size: 0.92rem; text-align: left; }
+.group-call-bar[hidden] { display: none; }
+.group-call-bar .i { width: 20px; height: 20px; flex: none; }
+.group-call-bar .grow { flex: 1; min-width: 0; }
+.group-call-bar .join { padding: 5px 16px; border-radius: 999px; background: rgb(255 255 255 / 0.22); }
 /* ---------- groups (web 1.4.0) ---------- */
 .avatar.group { position: relative; overflow: visible; }
 .avatar.group > img { border-radius: inherit; }

@@ -3,11 +3,12 @@
 // or through the TURN relay when a direct connection is impossible.
 import { sb, state, rpc, API_URL, apiUrl } from "./db.js";
 import { CONFIG } from "./config.js";
-import { $, avatar, personOf, toast, errorText, formatDuration, setIcon, trackOverlay, untrackOverlay, retrackOverlay, confirmDialog, alertDialog, resetZoom } from "./ui.js";
+import { $, el, icon, avatar, personOf, toast, errorText, formatDuration, setIcon, trackOverlay, untrackOverlay, retrackOverlay, confirmDialog, alertDialog, resetZoom } from "./ui.js";
 import { measureViewport } from "./viewport.js";
 import { isPermissionError, mediaPermission, showMediaHelp, updateIncomingWarning } from "./permissions.js";
 import { t } from "./i18n.js";
-import { getConversation, loadChats } from "./chats.js";
+import { getConversation, getConversations, loadChats } from "./chats.js";
+import { isGroup, groupPerson, getMembers, loadMembers } from "./groups.js";
 import { notifyCall, notifyCallEnded } from "./push.js";
 import { startRingtone, startRingback, stopRinging, playEndSound } from "./sounds.js";
 
@@ -30,6 +31,8 @@ let iceInflight = null; // the request for them on its way
 let hideTimer = null;
 let guarded = false;    // the Back button is held while a call screen is up
 let minimized = false;  // the call goes on while the app is used (green bar at the top)
+let barConv = null;     // the group chat on screen, for its "a group call is going on — Join" bar
+const names = new Map();   // user id -> { id, name, url } of people in group calls
 
 const STUN_ONLY = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }];
 
@@ -40,6 +43,8 @@ export function initCalls() {
   $("#btn-call-flip").addEventListener("click", flipCamera);
   $("#btn-call-speaker").addEventListener("click", toggleSpeaker);
   $("#btn-call-minimize").addEventListener("click", minimizeCall);
+  $("#btn-call-add").addEventListener("click", () => showAddPeople());
+  $("#group-call-bar").addEventListener("click", () => joinFromBar());
   $("#call-bar").addEventListener("click", restoreCall);
   initPipDrag();
   document.addEventListener("visibilitychange", onAppVisibility);
@@ -90,19 +95,25 @@ async function checkRinging() {
     .gt("created_at", since)
     .order("created_at", { ascending: false })
     .limit(1);
-  if (data?.[0] && !active && !incoming) showIncoming(data[0]);
+  if (data?.[0] && !active && !incoming) return showIncoming(data[0]);
+  // a group call ringing for me
+  const { data: parts } = await sb.from("call_participants").select("*").eq("user_id", state.me.id).eq("status", "ringing")
+    .gt("invited_at", since).order("invited_at", { ascending: false }).limit(1);
+  if (parts?.[0] && !active && !pending && !incoming) await ringForGroupCall(parts[0]);
 }
 
 /** Every change to a call I am part of (from realtime.js). */
 export function handleCallChange(payload) {
   const call = payload.new;
   if (!call?.id || !state.me) return;
+  if (call.is_group && barConv && call.conversation_id === barConv) updateJoinBar(barConv);
   if (active && call.id === active.call.id) {
     onActiveUpdate(call);
     return;
   }
   if (incoming && call.id === incoming.call.id) {
-    if (call.status !== "ringing") {
+    // a group call keeps ringing for me while others talk in it ("accepted"): only its end counts
+    if (incoming.group ? !isLive(call) : call.status !== "ringing") {
       const name = incoming.other.name;
       hideIncoming();
       if (call.status === "cancelled" || call.status === "missed") toast(t("missedCallFrom", { name }), 5000);
@@ -125,7 +136,8 @@ async function personFor(userId, conversationId) {
   return data ? personOf(data) : { id: userId, name: "?", url: null };
 }
 
-async function showIncoming(call) {
+async function showIncoming(call, part = null) {
+  if (call.is_group) return showIncomingGroup(call, part);
   if (incoming || pending) return;
   incoming = { call, other: { id: call.caller_id, name: "…", url: null }, timeout: null };
   prefetchIce();   // ready by the time "Accept" is tapped
@@ -161,6 +173,7 @@ function hideIncoming() {
 async function acceptIncoming() {
   if (!incoming) return;
   const { call, other } = incoming;
+  if (incoming.group) return joinGroupCall(call, other);
   // The call screen comes at once: opening the camera and answering can take a few seconds on a
   // slow line (Myanmar), and a screen that seems to do nothing looks like "I can't answer".
   const job = (pending = { cancelled: false });
@@ -186,6 +199,8 @@ async function acceptIncoming() {
   let answered = null;
   try {
     answered = await rpc("answer_call", { p_call: call.id });
+    // someone was added while it rang for me: I am in the group call now too
+    if (answered?.is_group) answered = (await rpc("join_call", { p_call: call.id })) || answered;
   } catch (error) {
     toast(errorText(error));
   }
@@ -220,14 +235,28 @@ async function acceptIncoming() {
 async function declineIncoming() {
   if (!incoming) return;
   const id = incoming.call.id;
+  const group = incoming.group;
   hideIncoming();
-  rpc("end_call", { p_call: id }).catch((error) => toast(errorText(error)));
+  if (group) rpc("decline_call", { p_call: id }).catch((error) => toast(errorText(error)));
+  else rpc("end_call", { p_call: id }).catch((error) => toast(errorText(error)));
 }
 
 /** From a notification: #/call/<id>[/answer|/decline] */
 export async function openFromLink(callId, action) {
   if (!state.me || active) return;
   const { data: call } = await sb.from("calls").select("*").eq("id", callId).maybeSingle();
+  if (call?.is_group) {
+    if (!isLive(call)) return toast(t("callAlreadyEnded"));
+    if (action === "decline") return rpc("decline_call", { p_call: callId }).catch(() => {});
+    const { data: part } = await sb.from("call_participants").select("*").eq("call_id", callId).eq("user_id", state.me.id).maybeSingle();
+    hideIncoming();
+    await showIncomingGroup(call, part, true);
+    if (action === "answer") {
+      await untilVisible(4000);
+      acceptIncoming();
+    }
+    return;
+  }
   const fresh = call && call.status === "ringing" && Date.now() - Date.parse(call.created_at) < 65000;
   if (!call || call.callee_id !== state.me.id || !fresh) {
     toast(t("callAlreadyEnded"));
@@ -258,7 +287,7 @@ export async function startCall(conversationId, kind) {
     conv = getConversation(conversationId);
   }
   if (!conv) return toast(t("chatNotFound"));
-  if (conv.kind === "group") return toast(t("groupCallSoon"));   // part B of GROUP-PLAN.md
+  if (isGroup(conv)) return startGroupCall(conv, kind);
   if (conv.i_blocked) return toast(t("errBlockedCall"));
   if (active || pending) return toast(t("alreadyInCall"));
   const other = personOf(conv, "other_");
@@ -465,11 +494,14 @@ function watchRemoteVideo(a) {
 /** Tell the other phone whether my camera is on (so a weak line isn't mistaken for "camera off"). */
 function sendCameraState(a) {
   if (active !== a || !a.channel || a.channel.state !== "joined") return;
-  a.channel.send({ type: "broadcast", event: "camera", payload: { on: a.camOn, away: Boolean(a.away) } }).catch?.(() => {});
+  // from: who it is (a group call); mic: muted or not (shown on my picture in a group call)
+  const payload = { on: a.camOn, away: Boolean(a.away), mic: a.micOn, from: state.me.id };
+  a.channel.send({ type: "broadcast", event: "camera", payload }).catch?.(() => {});
 }
 
 function onRemoteCamera(a, payload) {
   if (active !== a || typeof payload?.on !== "boolean") return;
+  if (a.group) return onPeerCamera(a, payload);
   a.remoteCamOff = !payload.on;
   a.remoteAway = Boolean(payload.away);
   if ((a.remoteCamOff || a.remoteAway) && a.remoteCam) {
@@ -499,9 +531,12 @@ function subscribeSignals(a) {
   });
 }
 
-async function sendSignal(a, type, payload) {
+/** toUser: for whom (a group call); none = the other person of a one-to-one call */
+async function sendSignal(a, type, payload, toUser = null) {
   if (a.ended) return;
-  const { error } = await sb.from("call_signals").insert({ call_id: a.call.id, type, payload });
+  const row = { call_id: a.call.id, type, payload };
+  if (toUser) row.to_user = toUser;
+  const { error } = await sb.from("call_signals").insert(row);
   if (error) console.warn("signal", error.message);
 }
 
@@ -524,25 +559,30 @@ async function fetchSignals(a) {
  */
 function pollCall(a) {
   if (a.pollTimer) return;
+  const settled = () => (a.group ? groupSettled(a) : a.pc?.connectionState === "connected");
   const tick = async () => {
     if (active !== a || a.ended) return;
-    const connected = a.pc?.connectionState === "connected";
+    const connected = settled();
     try {
-      if (!connected && a.pc) await fetchSignals(a);
+      if (!connected && (a.pc || a.group)) await fetchSignals(a);
       await refreshActive();
       if (active === a) rememberCall(a);
       if (active === a && connected) sendCameraState(a);
     } catch {
       // offline for a moment: try again on the next round
     }
-    if (active === a && !a.ended) a.pollTimer = setTimeout(tick, a.pc?.connectionState === "connected" ? 8000 : 2000);
+    if (active === a && !a.ended) a.pollTimer = setTimeout(tick, settled() ? 8000 : 2000);
   };
   a.pollTimer = setTimeout(tick, 2000);
 }
 
 /** Signals are handled one after another, in order. */
 function onSignal(a, signal) {
-  if (!signal || active !== a || signal.sender_id === state.me.id || a.seen.has(signal.id)) return;
+  if (!signal || active !== a || signal.sender_id === state.me.id) return;
+  // a signal for one person: this one-to-one call has become a group call (someone was added)
+  if (signal.to_user && !a.group) becomeGroup(a);
+  if (a.group) return onGroupSignal(a, signal);
+  if (a.seen.has(signal.id)) return;
   a.seen.add(signal.id);
   a.chain = a.chain.then(() => handleSignal(a, signal)).catch((error) => console.warn(error));
 }
@@ -554,8 +594,8 @@ async function handleSignal(a, signal) {
     // first offer, or a new one after the network changed (ICE restart)
     await pc.setRemoteDescription(signal.payload);
     a.remoteSet = true;
-    await enableVideoSlot(a);
-    await flushCandidates(a);
+    await enableVideoSlot(pc, a.local);
+    await flushCandidates(pc, a.pendingCandidates);
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
     await sendSignal(a, "answer", { type: answer.type, sdp: answer.sdp });
@@ -563,30 +603,30 @@ async function handleSignal(a, signal) {
     if (pc.signalingState !== "have-local-offer") return;
     await pc.setRemoteDescription(signal.payload);
     a.remoteSet = true;
-    await flushCandidates(a);
+    await flushCandidates(pc, a.pendingCandidates);
   } else if (signal.type === "candidate") {
     if (a.remoteSet) await pc.addIceCandidate(signal.payload).catch(() => {});
     else a.pendingCandidates.push(signal.payload);
   }
 }
 
-/** The person called: let our side of the video slot send too (voice call -> camera later). */
-async function enableVideoSlot(a) {
-  for (const slot of a.pc.getTransceivers()) {
+/** The side that got the offer: let its side of the video slot send too (voice call -> camera later). */
+async function enableVideoSlot(pc, local) {
+  for (const slot of pc.getTransceivers()) {
     if (slot.receiver.track?.kind !== "video" || slot.stopped) continue;
     if (slot.direction === "recvonly") {
       slot.direction = "sendrecv";
-      slot.sender.setStreams?.(a.local);
+      slot.sender.setStreams?.(local);
     }
     // camera turned on before the connection was ready
-    const camera = a.local.getVideoTracks()[0];
+    const camera = local.getVideoTracks()[0];
     if (camera && !slot.sender.track) await slot.sender.replaceTrack(camera);
   }
 }
 
-async function flushCandidates(a) {
-  const list = a.pendingCandidates.splice(0);
-  for (const candidate of list) await a.pc.addIceCandidate(candidate).catch(() => {});
+async function flushCandidates(pc, pendingList) {
+  const list = pendingList.splice(0);
+  for (const candidate of list) await pc.addIceCandidate(candidate).catch(() => {});
 }
 
 function onConnectionState(a, connectionState) {
@@ -602,7 +642,7 @@ function onConnectionState(a, connectionState) {
     if (!a.startedAt) {
       a.startedAt = Date.now();
       a.timer = setInterval(() => {
-        $("#call-timer").textContent = formatDuration((Date.now() - a.startedAt) / 1000);
+        $("#call-timer").textContent = timerText(a);   // (also after it became a group call)
         if (minimized) updateCallBar();
       }, 1000);
       $("#call-timer").textContent = "0:00";
@@ -631,16 +671,21 @@ function onConnectionState(a, connectionState) {
 /** Sound comes first: video at most ~0.8 Mbit/s (sharp on a phone screen, and lighter on weak lines
  *  and on the TURN relay's monthly allowance); the browser still lowers it further when the line is bad. */
 async function tuneSenders(a) {
-  for (const sender of a.pc?.getSenders() || []) {
+  // a group call sends one picture to each person (mesh): less for each the more there are
+  // (2 people 0.8 Mbit/s, 3: 0.5, 4: 0.35, 5–6: 0.25 — so it still works on a weak Myanmar line)
+  const others = a.group ? Math.max(1, a.peers.size) : 1;
+  const cap = a.weak ? 300000 : [800000, 500000, 350000][others - 1] || 250000;
+  const smaller = a.weak || others >= 4 ? 2 : others === 3 ? 1.5 : 1;
+  for (const sender of pcsOf(a).flatMap((pc) => pc.getSenders())) {
     if (!sender.track) continue;
     try {
       const params = sender.getParameters();
       if (!params.encodings?.length) continue;
       if (sender.track.kind === "video") {
         // weak line: smaller and fewer pictures, so the video keeps going instead of stopping
-        params.encodings[0].maxBitrate = a.weak ? 300000 : 800000;
+        params.encodings[0].maxBitrate = cap;
         params.encodings[0].maxFramerate = a.weak ? 15 : 30;
-        params.encodings[0].scaleResolutionDownBy = a.weak ? 2 : 1;
+        params.encodings[0].scaleResolutionDownBy = smaller;
       } else {
         params.encodings[0].priority = "high";
         params.encodings[0].networkPriority = "high";
@@ -698,6 +743,7 @@ function waitForConnection(a) {
 /** The line under the name once the call runs: reconnecting > weak line > their video stopped. */
 function refreshStatus(a) {
   if (active !== a || !a.startedAt) return;   // before that the steps say what happens (Calling…, Connecting…)
+  if (a.group) return setStatus(a.weak ? t("weakConnection") : "");   // the rest shows on each person's picture
   const connection = a.pc?.connectionState;
   setStatus(connection === "disconnected" || connection === "failed" ? t("reconnecting")
     : a.remoteAway ? t("theyLeftApp", { name: a.other.name })
@@ -728,6 +774,15 @@ function onActiveUpdate(call) {
   if (!a || call.id !== a.call.id) return;
   const before = a.call.status;
   a.call = call;
+  // someone was added to this one-to-one call: it goes on as a group call (the two of us stay connected)
+  if (call.is_group && !a.group) {
+    becomeGroup(a);
+    loadPeople(a);
+  }
+  if (a.group) {
+    if (!isLive(call)) finish(a.startedAt ? t("callEnded") : t("callNoAnswer"));
+    return;
+  }
   if (call.status === before) return;   // nothing new (it is also read every few seconds)
   if (call.status === "accepted") {
     if (a.role === "caller") {
@@ -754,6 +809,7 @@ async function refreshActive() {
   const a = active;
   const { data } = await sb.from("calls").select("*").eq("id", a.call.id).maybeSingle();
   if (data && active === a) onActiveUpdate(data);
+  if (active === a && a.group) await loadPeople(a);
 }
 
 // ---------------------------------------------------------------------
@@ -769,6 +825,15 @@ export function hangUp() {
 function endWith(reason) {
   const a = active;
   if (!a) return;
+  if (a.group) {
+    // I leave the group call (it goes on for the others). Was I the last one? Then phones still
+    // ringing from a notification stop and show "missed group call".
+    rpc("end_call", { p_call: a.call.id, reason: "hangup" }).then((call) => {
+      if (call && !isLive(call)) notifyCallEnded(a.call.id);
+    }).catch(() => {});
+    finish(reason === "timeout" ? t("callNoAnswer") : reason === "failed" ? t("callFailed") : t("callEnded"));
+    return;
+  }
   // I stop my own call before it was answered: the other phone may be ringing from a
   // notification (app closed) — tell it to stop and show "missed call" instead.
   const stillRinging = a.role === "caller" && a.call.status === "ringing";
@@ -804,11 +869,14 @@ function finish(message) {
   } catch {
     // already closed
   }
+  if (a.group) endGroupParts(a);
   if (a.channel) sb.removeChannel(a.channel);
   a.wakeLock?.release?.().catch?.(() => {});
+  if (barConv) setTimeout(() => updateJoinBar(barConv), 1500);   // the call may go on without me
 
   const screen = $("#call-screen");
   screen.classList.remove("has-video", "ringing");
+  $("#btn-call-add").hidden = true;
   setStatus(message);
   if (minimized) {
     unminimize();
@@ -866,10 +934,14 @@ function previewCallScreen(other, kind, status) {
   measureViewport();
   $("#toast").hidden = true;   // an old message (e.g. about the last call) doesn't belong on a new call
   const screen = $("#call-screen");
-  screen.classList.remove("has-video", "ringing");
-  $("#call-avatar").replaceChildren(avatar(other, "xl"));
+  screen.classList.remove("has-video", "ringing", "group");
+  $("#call-grid").replaceChildren();
+  $("#btn-call-add").hidden = true;
+  $("#call-avatar").replaceChildren(callAvatar(other, "xl"));
   $("#call-name").textContent = other.name;
-  $("#call-timer").textContent = kind === "video" ? t("videoCall") : t("voiceCall");
+  $("#call-title").textContent = other.name;
+  $("#call-timer").textContent = other.group ? t(kind === "video" ? "groupVideoCall" : "groupVoiceCall")
+    : kind === "video" ? t("videoCall") : t("voiceCall");
   setBackdrop($("#call-backdrop"), other.url);
   const local = $("#local-video");
   local.classList.remove("back-camera");
@@ -886,7 +958,8 @@ function previewCallScreen(other, kind, status) {
 function showCallScreen() {
   const a = active;
   previewCallScreen(a.other, a.kind, "");
-  $("#local-video").srcObject = a.camOn ? a.local : null;
+  if (a.group) $("#call-screen").classList.add("group");
+  $("#local-video").srcObject = a.camOn && !a.group ? a.local : null;
   updateButtons();
   updateLayout(a);
   rememberCall(a);
@@ -1010,7 +1083,7 @@ function recoverMedia(a) {
       if (old) a.local.removeTrack(old);
       track.enabled = a.micOn;
       a.local.addTrack(track);
-      await a.audioSender?.replaceTrack(track);
+      await replaceAudio(a, track);
     }
     if (a.camOn && ended(a.local.getVideoTracks()[0])) {
       const old = a.local.getVideoTracks()[0];
@@ -1020,7 +1093,7 @@ function recoverMedia(a) {
       if (active !== a || !a.camOn) return track.stop();
       if (old) a.local.removeTrack(old);
       a.local.addTrack(track);
-      await videoSender(a)?.replaceTrack(track);
+      await replaceVideo(a, track);
       $("#local-video").srcObject = a.local;
       $("#local-video").play?.().catch(() => {});
       tuneSenders(a);
@@ -1076,7 +1149,7 @@ function placePip(animate = false) {
   const margin = 16;
   const below = $(".call-controls").offsetHeight + 12;
   const x = corner.endsWith("l") ? margin : screen.clientWidth - pip.offsetWidth - margin;
-  const top = corner === "tl" ? 66 : margin;   // top left: under the ← button
+  const top = 66;   // at the top: under the ← / ➕👤 buttons
   const y = corner.startsWith("t") ? top : screen.clientHeight - pip.offsetHeight - below;
   pip.classList.toggle("moving", animate);
   pip.style.left = `${Math.max(margin, x)}px`;
@@ -1179,6 +1252,11 @@ async function recoverCutOffCall() {
  */
 function updateLayout(a) {
   if (active !== a) return;
+  if (a.group) {
+    $("#local-video").hidden = true;   // my picture is in the grid
+    $("#btn-call-flip").hidden = !a.camOn;
+    return renderGrid(a);
+  }
   const connected = a.pc?.connectionState === "connected";
   $("#call-screen").classList.toggle("has-video", connected && a.remoteCam);
   $("#local-video").hidden = !a.camOn;
@@ -1227,6 +1305,7 @@ function updateButtons() {
   speaker.setAttribute("aria-label", t(a.speakerOn ? "speakerOff" : "speakerOn"));
   speaker.disabled = a.busy;
   $("#btn-call-flip").disabled = a.busy;
+  $("#btn-call-add").hidden = false;   // ➕👤 add people (a one-to-one call becomes a group call)
 }
 
 function toggleMic() {
@@ -1235,6 +1314,8 @@ function toggleMic() {
   a.micOn = !a.micOn;
   a.local.getAudioTracks().forEach((track) => (track.enabled = a.micOn));
   updateButtons();
+  sendCameraState(a);   // a group call shows who is muted
+  if (a.group) renderGrid(a);
 }
 
 /** Runs one camera/speaker change at a time (each one opens a camera or microphone). */
@@ -1261,7 +1342,7 @@ function toggleCamera() {
 /** Turn my camera on — also in a voice call, which makes it a video call. */
 async function cameraOn(a) {
   const sender = videoSender(a);
-  if (a.pc && a.remoteSet && !sender) return toast(t("cameraUnavailable"), 6000);   // other side has an old app
+  if (!a.group && a.pc && a.remoteSet && !sender) return toast(t("cameraUnavailable"), 6000);   // other side has an old app
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints(a.facing) });
@@ -1272,7 +1353,7 @@ async function cameraOn(a) {
   if (active !== a) return stopStream(stream);
   const track = stream.getVideoTracks()[0];
   a.local.addTrack(track);
-  await sender?.replaceTrack(track);
+  await replaceVideo(a, track);
   a.camOn = true;
   sendCameraState(a);
   tuneSenders(a);   // voice call -> video: the video cap applies to the new picture too
@@ -1286,7 +1367,7 @@ async function cameraOn(a) {
 async function cameraOff(a) {
   a.camOn = false;
   sendCameraState(a);
-  await videoSender(a)?.replaceTrack(null).catch(() => {});
+  await replaceVideo(a, null);
   a.local.getVideoTracks().forEach((track) => {
     a.local.removeTrack(track);
     track.stop();
@@ -1320,7 +1401,7 @@ function flipCamera() {
           const back = await open(a.facing);
           if (active !== a || !a.camOn) return stopStream(back);
           const track = back.getVideoTracks()[0];
-          await videoSender(a)?.replaceTrack(track);
+          await replaceVideo(a, track);
           a.local.getVideoTracks().forEach((old) => a.local.removeTrack(old));
           a.local.addTrack(track);
           $("#local-video").srcObject = a.local;
@@ -1332,7 +1413,7 @@ function flipCamera() {
     }
     if (active !== a || !a.camOn) return stopStream(stream);
     const newTrack = stream.getVideoTracks()[0];
-    await videoSender(a)?.replaceTrack(newTrack);
+    await replaceVideo(a, newTrack);
     a.local.getVideoTracks().forEach((track) => {
       a.local.removeTrack(track);
       track.stop();
@@ -1401,7 +1482,7 @@ async function applySpeaker(a) {
   if (!track) return toast(t("errDeviceBusy"));
   track.enabled = a.micOn;
   a.local.addTrack(track);
-  await a.audioSender?.replaceTrack(track);
+  await replaceAudio(a, track);
 }
 
 // ---------------------------------------------------------------------
@@ -1494,4 +1575,856 @@ function mediaErrorText(error) {
     default:
       return errorText(error);
   }
+}
+
+// ---------------------------------------------------------------------
+// Group calls (GROUP-PLAN.md part B)
+// ---------------------------------------------------------------------
+// Every pair of phones connects directly (mesh). Whoever joined later sends the offer to the ones
+// who were there before, and a phone that (re)starts its part of the call offers to everyone; each
+// signal says for whom it is (to_user). Should two phones still offer to each other at once, the
+// offer of the one who joined later counts. A one-to-one call becomes a group call when someone is
+// added: its two phones keep their connection (the "legacy" peer, whose signals have no to_user).
+// Who is in the call comes from call_participants (ringing / joined / left / declined / missed):
+// live updates, and read again every few seconds.
+//
+// The call object then also has: group, peers (user id -> peer), people (user id -> participant
+// row), waiting (signals that came before their connection), tiles, legacyId, synced, aloneSince.
+// A peer: { id, pc, remote, remoteSet, pendingCandidates, chain, offerer, legacy, restarted,
+// restartTimer, audioSender, frames, lastFrameAt, remoteCam, remoteCamOff, remoteAway, remoteMic,
+// connected, closed, audio }
+
+const isLive = (call) => ["ringing", "accepted"].includes(call?.status) && !call?.ended_at;
+
+/** The call screen's avatar; a group gets the small people badge. */
+function callAvatar(person, size) {
+  const box = avatar(person, size);
+  if (person.group) {
+    box.classList.add("group");
+    box.append(el("span", { class: "group-badge", "aria-hidden": "true" }, icon("people")));
+  }
+  return box;
+}
+
+/** What a group call shows: the group (photo, name), otherwise who rang (a one-to-one call that grew). */
+function groupCallPerson(conv, fallback = null) {
+  if (conv && isGroup(conv)) return { ...groupPerson(conv), group: true };
+  return { id: fallback?.id || null, name: fallback?.name || t("groupVideoCall"), url: fallback?.url || null, group: true };
+}
+
+const nameOf = (id) => names.get(id) || { id, name: "…", url: null };
+
+async function learnNames(ids) {
+  const missing = [...new Set(ids)].filter((id) => id && !names.has(id));
+  if (!missing.length) return;
+  const { data } = await sb.from("profiles").select("id, display_name, avatar_url").in("id", missing);
+  for (const p of data || []) names.set(p.id, personOf(p));
+}
+
+const timerText = (a) => {
+  const time = formatDuration((Date.now() - a.startedAt) / 1000);
+  return a.group && a.countText ? `${time} · ${a.countText}` : time;
+};
+
+// --- ringing ---
+
+/** A row "ringing for me" in a group call: the incoming call screen, if the call still goes on. */
+async function ringForGroupCall(part) {
+  const { data: call } = await sb.from("calls").select("*").eq("id", part.call_id).maybeSingle();
+  if (call && isLive(call) && !active && !pending && !incoming) await showIncomingGroup(call, part);
+}
+
+async function showIncomingGroup(call, part, fromLink = false) {
+  if (incoming || pending || active) return;
+  // (from a notification the ringing may be over already: joining still works while the call goes on)
+  if (!fromLink && part && part.status !== "ringing") return;
+  incoming = { call, group: true, other: groupCallPerson(null), timeout: null };
+  prefetchIce();   // ready by the time "Accept" is tapped
+  let conv = getConversation(call.conversation_id);
+  if (!conv) {
+    await loadChats().catch(() => {});
+    conv = getConversation(call.conversation_id);
+  }
+  const inviterId = part?.invited_by || call.caller_id;
+  await learnNames([inviterId]).catch(() => {});
+  if (!incoming || incoming.call.id !== call.id) return;
+  const inviter = nameOf(inviterId);
+  const other = groupCallPerson(conv, inviter);
+  incoming.other = other;
+  $("#incoming-avatar").replaceChildren(callAvatar(other, "xl"));
+  $("#incoming-name").textContent = other.name;
+  $("#incoming-kind").textContent = t(call.kind === "video" ? "incomingGroupVideo" : "incomingGroupVoice", { name: inviter.name });
+  setBackdrop($("#incoming-bg"), other.url);
+  resetZoom();
+  $("#toast").hidden = true;
+  $("#incoming-screen").hidden = false;
+  updateIncomingWarning();
+  syncBackGuard();
+  startRingtone();
+  incoming.timeout = setTimeout(() => {
+    if (incoming?.call.id !== call.id) return;
+    hideIncoming();
+    rpc("decline_call", { p_call: call.id, p_missed: true }).catch(() => {});   // "missed" — joining later still works
+  }, CONFIG.RING_SECONDS * 1000);
+}
+
+/** Who rings / joins / leaves in a group call (from realtime.js). */
+export function handleParticipantChange(payload) {
+  const row = payload.new;
+  if (!row?.call_id || !row.user_id || !state.me) return;
+  const a = active;
+  if (a && row.call_id === a.call.id) {
+    if (!a.group) becomeGroup(a);   // someone was added to our one-to-one call
+    updatePerson(a, row);
+    return;
+  }
+  if (row.user_id !== state.me.id) return;
+  if (incoming && incoming.call.id === row.call_id) {
+    if (row.status !== "ringing") hideIncoming();   // answered or declined on my other phone
+    return;
+  }
+  if (row.status === "ringing" && !active && !pending && !incoming) ringForGroupCall(row);
+}
+
+// --- starting / joining ---
+
+async function startGroupCall(conv, kind) {
+  const other = groupCallPerson(conv);
+  const job = (pending = { cancelled: false });
+  previewCallScreen(other, kind, t("calling"));
+  const ice = iceServers();
+  let stream;
+  try {
+    stream = await openMedia(kind);
+  } catch (error) {
+    endPreview(job);
+    if (isPermissionError(error)) return showMediaHelp();
+    return toast(mediaErrorText(error), 8000);
+  }
+  if (job.cancelled) return stopStream(stream);
+  let call;
+  let floor = 0;
+  try {
+    call = await rpc("start_group_call", { conversation: conv.id, call_kind: kind });
+    // a call was going on in the group already: join it
+    if (call && (call.caller_id !== state.me.id || call.status !== "ringing")) {
+      floor = await lastSignalId(call.id);
+      call = await rpc("join_call", { p_call: call.id });
+    }
+  } catch (error) {
+    stopStream(stream);
+    endPreview(job);
+    return toast(/full/i.test(error?.message || "") ? t("callFull") : errorText(error));
+  }
+  if (job.cancelled) {
+    stopStream(stream);
+    if (call) rpc("leave_call", { p_call: call.id }).catch(() => {});
+    return;
+  }
+  if (!isLive(call)) {
+    stopStream(stream);
+    endPreview(job);
+    return toast(t("callAlreadyEnded"));
+  }
+  endPreview(job, true);
+  const mine = call.caller_id === state.me.id && call.status === "ringing";
+  await beginGroupCall(call, mine ? "caller" : "callee", other, stream, ice, mine, floor);
+}
+
+/** Answer a group call that rings, or join one that goes on (the bar in the group chat). */
+async function joinGroupCall(call, other) {
+  const job = (pending = { cancelled: false });
+  hideIncoming();
+  previewCallScreen(other, call.kind, t("connecting"));
+  const ice = iceServers();
+  const floor = lastSignalId(call.id);   // meanwhile
+  let stream;
+  try {
+    stream = await openMedia(call.kind);
+  } catch (error) {
+    endPreview(job);
+    if (isPermissionError(error)) showMediaHelp();
+    else toast(mediaErrorText(error), 8000);
+    rpc("decline_call", { p_call: call.id }).catch(() => {});
+    return;
+  }
+  if (job.cancelled) {
+    stopStream(stream);
+    rpc("decline_call", { p_call: call.id }).catch(() => {});
+    return;
+  }
+  let joined = null;
+  const signalFloor = await floor;
+  try {
+    joined = await rpc("join_call", { p_call: call.id });
+  } catch (error) {
+    stopStream(stream);
+    endPreview(job);
+    return toast(/full/i.test(error?.message || "") ? t("callFull") : errorText(error));
+  }
+  if (job.cancelled) {
+    stopStream(stream);
+    rpc("leave_call", { p_call: call.id }).catch(() => {});
+    return;
+  }
+  if (!isLive(joined)) {
+    stopStream(stream);
+    endPreview(job);
+    return toast(t("callAlreadyEnded"));
+  }
+  endPreview(job, true);
+  await beginGroupCall(joined, "callee", other, stream, ice, false, signalFloor);
+}
+
+async function beginGroupCall(call, role, other, stream, ice, ringOut, floor = 0) {
+  active = newCall(call, role, other, stream);
+  const a = active;
+  makeGroup(a);
+  a.lastSignal = floor;   // signals up to here are from an earlier time I was in this call
+  a.signalFloor = floor;
+  showCallScreen();
+  if (ringOut) {
+    setStatus(t("calling"));
+    $("#call-screen").classList.add("ringing");
+    startRingback();
+    notifyCall(call.id);   // everyone's phone rings, also with the app closed
+  } else {
+    setStatus(t("connecting"));
+  }
+  a.iceList = await ice;   // the relay list, for every connection of this call
+  if (active !== a) return;
+  if (a.iceList === STUN_ONLY) {
+    fetchIce().then((late) => {
+      if (!late || active !== a) return;
+      a.iceList = late;
+      for (const peer of a.peers.values()) {
+        if (peer.closed || peer.connected) continue;
+        try {
+          peer.pc.setConfiguration({ ...peer.pc.getConfiguration(), iceServers: late });
+        } catch {
+          // keep what it has
+        }
+        if (peer.offerer) setTimeout(() => restartPeer(a, peer), 3000);
+      }
+    });
+  }
+  await initSpeaker(a);
+  if (active !== a) return;
+  subscribeSignals(a);    // (not waited for: the offers go out meanwhile, answers are also read every 2 s)
+  await loadPeople(a);    // who is in the call: offers to the ones there before me
+  await fetchSignals(a);  // offers sent to me already
+  pollCall(a);
+  updateJoinBar(barConv);
+}
+
+/**
+ * The newest signal of this call I can read now. Back in a call I was in before, the answers and
+ * connection details sent to me then are still there: they belong to the old connections.
+ */
+async function lastSignalId(callId) {
+  try {
+    const { data } = await sb.from("call_signals").select("id").eq("call_id", callId).order("id", { ascending: false }).limit(1);
+    return data?.[0]?.id || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function makeGroup(a) {
+  a.group = true;
+  a.signalFloor = a.signalFloor || 0;
+  a.peers = new Map();
+  a.people = new Map();
+  a.waiting = new Map();
+  a.tiles = new Map();
+  a.legacyId = null;
+  a.synced = false;
+  a.aloneSince = 0;
+  a.speaking = null;
+  a.countText = "";
+  clearInterval(a.groupWatch);
+  a.groupWatch = setInterval(() => watchGroup(a), 800);
+}
+
+/** Someone was added to this one-to-one call: it goes on as a group call, our connection stays. */
+function becomeGroup(a) {
+  if (a.group || a.ended) return;
+  clearInterval(a.videoWatch);
+  clearInterval(a.qualityTimer);
+  a.qualityTimer = null;
+  clearTimeout(a.ringTimeout);   // from now on the group's rules decide when nobody answers
+  clearTimeout(a.connectTimer);
+  a.connectTimer = null;
+  clearTimeout(a.restartTimer);
+  const legacy = a.pc && {
+    id: a.other.id, pc: a.pc, remote: a.remote, remoteSet: a.remoteSet, pendingCandidates: a.pendingCandidates,
+    chain: a.chain, offerer: a.role === "caller", legacy: true, restarted: a.restarted, restartTimer: null,
+    audioSender: a.audioSender, frames: 0, lastFrameAt: a.remoteCam ? Date.now() : 0, remoteCam: a.remoteCam,
+    remoteCamOff: a.remoteCamOff, remoteAway: a.remoteAway, remoteMic: true,
+    connected: a.pc.connectionState === "connected", closed: false, audio: null,
+  };
+  names.set(a.other.id, { id: a.other.id, name: a.other.name, url: a.other.url });
+  makeGroup(a);
+  a.other = { ...a.other, group: true };
+  a.pc = null;
+  a.remote = null;
+  a.audioSender = null;
+  $("#remote-audio").srcObject = null;
+  $("#remote-video").srcObject = null;
+  const screen = $("#call-screen");
+  screen.classList.remove("has-video");
+  screen.classList.add("group");
+  if (legacy) {
+    a.legacyId = legacy.id;
+    a.peers.set(legacy.id, legacy);
+    wirePeer(a, legacy);
+    attachPeer(a, legacy);
+  }
+  updateLayout(a);
+}
+
+// --- who is in the call ---
+
+async function loadPeople(a) {
+  const { data } = await sb.from("call_participants").select("*").eq("call_id", a.call.id);
+  if (active !== a || !a.group || !Array.isArray(data)) return;
+  for (const row of data) mergePerson(a, row);
+  await learnNames([...a.people.keys()]).catch(() => {});
+  if (active === a) syncPeople(a);
+}
+
+function updatePerson(a, row) {
+  mergePerson(a, row);
+  syncPeople(a);
+  if (!names.has(row.user_id)) learnNames([row.user_id]).then(() => active === a && syncPeople(a)).catch(() => {});
+}
+
+function mergePerson(a, row) {
+  const old = a.people.get(row.user_id);
+  const next = { ...(old || {}), ...row };
+  // since when it rings, by this phone's clock (a phone's clock can be minutes off the server's)
+  if (row.status === "ringing" && (old?.status !== "ringing" || old.invited_at !== row.invited_at)) next.ringSince = Date.now();
+  a.people.set(row.user_id, next);
+  // "… left" — while the call goes on (not when it ends because they were the last one)
+  const goesOn = [...a.people.values()].some((p) => p.user_id !== state.me.id && p.status === "joined");
+  if (old?.status === "joined" && row.status === "left" && row.user_id !== state.me.id && goesOn) {
+    toast(t("leftCall", { name: nameOf(row.user_id).name }));
+  }
+}
+
+const ringingFresh = (p) => p?.status === "ringing" && Date.now() - (p.ringSince || 0) < CONFIG.RING_SECONDS * 1000 + 5000;
+
+/** Connections follow the list: offer to the ones there before me, let go of the ones who left. */
+function syncPeople(a) {
+  if (active !== a || a.ended || !a.group) return;
+  const me = a.people.get(state.me.id);
+  const first = !a.synced && me?.status === "joined";   // just (re)started: everyone gets a new offer
+  if (first) a.synced = true;
+  for (const [id, p] of a.people) {
+    if (id === state.me.id) continue;
+    const peer = a.peers.get(id);
+    if (p.status === "joined") {
+      if (!peer && me?.status === "joined" && (first || iJoinedLater(a, id))) offerTo(a, id);
+    } else if (peer && ["left", "declined", "missed"].includes(p.status)) {
+      closePeer(a, peer);
+    }
+  }
+  const othersJoined = [...a.people.values()].some((p) => p.user_id !== state.me.id && p.status === "joined");
+  if (othersJoined) {
+    stopRinging();   // someone answered: no more ringback
+    $("#call-screen").classList.remove("ringing");
+    if (!a.startedAt && !a.connectTimer) {
+      // nobody reached at all in time (a network that blocks it): say so instead of a silent screen
+      a.connectTimer = setTimeout(() => {
+        if (active === a && !a.startedAt) {
+          toast(t("callFailedHelp"), 8000);
+          endWith("failed");
+        }
+      }, (CONFIG.CONNECT_SECONDS + 10) * 1000);
+      a.slowTimer = setTimeout(() => {
+        if (active === a && !a.startedAt) setStatus(t("connectingSlow"));
+      }, Math.min(12000, CONFIG.CONNECT_SECONDS * 400));
+    }
+  }
+  updateGroupTitle(a);
+  tuneSenders(a);
+  renderGrid(a);
+  checkAlone(a);
+}
+
+/** Did I join after them? (then my offer counts) */
+function iJoinedLater(a, otherId) {
+  const mine = Date.parse(a.people.get(state.me.id)?.joined_at || 0);
+  const theirs = Date.parse(a.people.get(otherId)?.joined_at || 0);
+  return mine > theirs || (mine === theirs && state.me.id > otherId);
+}
+
+/** Nobody to talk to any more (everyone left, nobody answered): the call ends here too. */
+function checkAlone(a) {
+  if (active !== a || a.ended || !a.group || !a.synced) return;
+  const others = [...a.people.values()].filter((p) => p.user_id !== state.me.id);
+  if (others.some((p) => p.status === "joined" || ringingFresh(p))) {
+    a.aloneSince = 0;
+    return;
+  }
+  if (!a.aloneSince) a.aloneSince = Date.now();
+  else if (Date.now() - a.aloneSince > 2500) endWith(a.startedAt ? "hangup" : "timeout");
+}
+
+function groupSettled(a) {
+  for (const [id, p] of a.people) {
+    if (id !== state.me.id && p.status === "joined" && !a.peers.get(id)?.connected) return false;
+  }
+  return true;
+}
+
+function updateGroupTitle(a) {
+  const joined = [...a.people.values()].filter((p) => p.status === "joined").length;
+  a.countText = t("peopleInCall", { n: Math.max(1, joined) });
+  const conv = getConversation(a.call.conversation_id);
+  if (!(conv && isGroup(conv))) {
+    // a one-to-one call that grew: the names of the others
+    const others = [...a.people.values()].filter((p) => p.user_id !== state.me.id && (p.status === "joined" || ringingFresh(p)));
+    const title = others.slice(0, 3).map((p) => nameOf(p.user_id).name).join(", ");
+    if (title) a.other = { ...a.other, name: title };
+  }
+  $("#call-title").textContent = a.other.name;
+  if (a.startedAt) $("#call-timer").textContent = timerText(a);
+  if (minimized) $("#call-bar-name").textContent = a.other.name;
+}
+
+// --- the connections (one per person) ---
+
+function createPeer(a, userId, offerer) {
+  const pc = new RTCPeerConnection({ iceServers: a.iceList || STUN_ONLY });
+  const peer = {
+    id: userId, pc, remote: null, remoteSet: false, pendingCandidates: [], chain: Promise.resolve(), offerer, legacy: false,
+    restarted: 0, restartTimer: null, audioSender: null, frames: 0, lastFrameAt: 0, remoteCam: false, remoteCamOff: false,
+    remoteAway: false, remoteMic: true, connected: false, closed: false, audio: null,
+  };
+  a.local.getTracks().forEach((track) => {
+    const sender = pc.addTrack(track, a.local);
+    if (track.kind === "audio") peer.audioSender = sender;
+  });
+  // no camera yet: an empty video slot, so it can be turned on later (the other side gets theirs from the offer)
+  if (offerer && !a.local.getVideoTracks().length) pc.addTransceiver("video", { direction: "sendrecv", streams: [a.local] });
+  a.peers.set(userId, peer);
+  wirePeer(a, peer);
+  return peer;
+}
+
+function wirePeer(a, peer) {
+  const pc = peer.pc;
+  pc.onicecandidate = (event) => {
+    if (event.candidate) sendSignal(a, "candidate", event.candidate.toJSON(), peer.legacy ? null : peer.id);
+  };
+  pc.ontrack = (event) => {
+    if (!peer.remote) peer.remote = new MediaStream();
+    if (!peer.remote.getTracks().includes(event.track)) peer.remote.addTrack(event.track);
+    attachPeer(a, peer);
+  };
+  pc.onconnectionstatechange = () => onPeerState(a, peer);
+}
+
+function offerTo(a, userId) {
+  const peer = createPeer(a, userId, true);
+  queuePeer(a, peer, async () => {
+    const offer = await peer.pc.createOffer();
+    await peer.pc.setLocalDescription(offer);
+    // fresh: a new connection (they replace any old one they still have with me)
+    await sendSignal(a, "offer", { type: offer.type, sdp: offer.sdp, fresh: true }, userId);
+  });
+}
+
+/** Signals (and my own offers) for one connection run one after another, in order. */
+function queuePeer(a, peer, job) {
+  peer.chain = peer.chain.then(() => (typeof job === "function" ? job() : handlePeerSignal(a, peer, job)))
+    .catch((error) => console.warn(error));
+}
+
+function onGroupSignal(a, signal) {
+  // for me — or, without to_user, from the other person of the one-to-one call this was
+  if (signal.to_user ? signal.to_user !== state.me.id : signal.sender_id !== a.legacyId) return;
+  if (a.seen.has(signal.id) || signal.id <= a.signalFloor) return;
+  a.seen.add(signal.id);
+  const from = signal.sender_id;
+  let peer = a.peers.get(from);
+  if (signal.type === "offer") {
+    if (peer && signal.payload?.fresh && !peer.legacy) {
+      // we both offered at the same moment: the offer of the one who joined later counts
+      if (peer.offerer && !peer.connected && peer.pc.signalingState === "have-local-offer" && iJoinedLater(a, from)) return;
+      closePeer(a, peer, false);   // they (re)started their side: a new connection
+      peer = null;
+    }
+    if (!peer) peer = createPeer(a, from, false);
+    queuePeer(a, peer, signal);
+    const early = a.waiting.get(from) || [];
+    a.waiting.delete(from);
+    early.forEach((s) => queuePeer(a, peer, s));
+    renderGrid(a);
+    return;
+  }
+  if (!peer) {
+    // a connection detail that came before its offer: keep it for then
+    if (signal.type === "candidate") a.waiting.set(from, [...(a.waiting.get(from) || []), signal]);
+    return;
+  }
+  queuePeer(a, peer, signal);
+}
+
+async function handlePeerSignal(a, peer, signal) {
+  if (a.ended || peer.closed) return;
+  const pc = peer.pc;
+  const to = peer.legacy ? null : peer.id;
+  if (signal.type === "offer") {
+    const { type, sdp } = signal.payload || {};
+    await pc.setRemoteDescription({ type, sdp });
+    peer.remoteSet = true;
+    await enableVideoSlot(pc, a.local);
+    await flushCandidates(pc, peer.pendingCandidates);
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await sendSignal(a, "answer", { type: answer.type, sdp: answer.sdp }, to);
+  } else if (signal.type === "answer") {
+    if (pc.signalingState !== "have-local-offer") return;
+    await pc.setRemoteDescription(signal.payload);
+    peer.remoteSet = true;
+    await flushCandidates(pc, peer.pendingCandidates);
+  } else if (signal.type === "candidate") {
+    if (peer.remoteSet) await pc.addIceCandidate(signal.payload).catch(() => {});
+    else peer.pendingCandidates.push(signal.payload);
+  }
+}
+
+function onPeerState(a, peer) {
+  if (active !== a || a.ended || peer.closed) return;
+  const connection = peer.pc.connectionState;
+  if (connection === "connected") {
+    peer.connected = true;
+    clearTimeout(peer.restartTimer);
+    if (!a.startedAt) {
+      a.startedAt = Date.now();
+      clearTimeout(a.connectTimer);
+      clearTimeout(a.slowTimer);
+      stopRinging();
+      $("#call-screen").classList.remove("ringing");
+      setStatus("");
+      a.timer = setInterval(() => {
+        $("#call-timer").textContent = timerText(a);
+        if (minimized) updateCallBar();
+      }, 1000);
+      $("#call-timer").textContent = timerText(a);
+    }
+    tuneSenders(a);
+    rememberCall(a);
+    sendCameraState(a);
+  } else if (connection === "disconnected") {
+    peer.connected = false;
+    clearTimeout(peer.restartTimer);
+    peer.restartTimer = setTimeout(() => restartPeer(a, peer), 4000);
+  } else if (connection === "failed") {
+    peer.connected = false;
+    if (peer.offerer && peer.restarted < 2) restartPeer(a, peer);
+  }
+  renderGrid(a);
+}
+
+/** After a network change: the side that offered renegotiates that connection. */
+function restartPeer(a, peer) {
+  if (active !== a || a.ended || peer.closed || !peer.offerer || peer.pc.connectionState === "connected") return;
+  peer.restarted++;
+  queuePeer(a, peer, async () => {
+    peer.pc.restartIce?.();
+    const offer = await peer.pc.createOffer({ iceRestart: true });
+    await peer.pc.setLocalDescription(offer);
+    await sendSignal(a, "offer", { type: offer.type, sdp: offer.sdp }, peer.legacy ? null : peer.id);
+  });
+}
+
+function closePeer(a, peer, redraw = true) {
+  peer.closed = true;
+  clearTimeout(peer.restartTimer);
+  try {
+    peer.pc.close();
+  } catch {
+    // already closed
+  }
+  peer.audio?.remove();
+  if (a.peers.get(peer.id) === peer) a.peers.delete(peer.id);
+  if (redraw) {
+    tuneSenders(a);
+    renderGrid(a);
+  }
+}
+
+/** Their sound plays from an <audio> of its own; the picture shows on their tile. */
+function attachPeer(a, peer) {
+  if (active !== a || !peer.remote || peer.closed) return;
+  if (!peer.audio) {
+    peer.audio = el("audio", { class: "peer-audio", autoplay: true });
+    $("#call-screen").append(peer.audio);
+  }
+  if (peer.audio.srcObject !== peer.remote) {
+    peer.audio.srcObject = peer.remote;
+    peer.audio.play?.().catch(() => {
+      document.addEventListener("pointerdown", () => peer.audio?.play().catch(() => {}), { once: true, capture: true });
+    });
+  }
+  renderGrid(a);
+}
+
+function onPeerCamera(a, payload) {
+  const peer = a.peers.get(payload.from) || (!payload.from && a.legacyId ? a.peers.get(a.legacyId) : null);
+  if (!peer) return;
+  peer.remoteCamOff = !payload.on;
+  peer.remoteAway = Boolean(payload.away);
+  if (typeof payload.mic === "boolean") peer.remoteMic = payload.mic;
+  if ((peer.remoteCamOff || peer.remoteAway) && peer.remoteCam) peer.remoteCam = false;
+  renderGrid(a);
+}
+
+/** Every 0.8 s: whose video frames arrive, who is talking (green frame), is the line weak. */
+async function watchGroup(a) {
+  if (active !== a || a.ended || !a.group) return;
+  let changed = false, loudest = null, top = 0.03, weak = false;
+  for (const peer of [...a.peers.values()]) {
+    if (peer.closed) continue;
+    let decoded = 0, level = 0, rtt = 0, lost = 0, received = 0;
+    try {
+      (await peer.pc.getStats()).forEach((s) => {
+        if (s.type === "inbound-rtp" && s.kind === "video") decoded = s.framesDecoded || 0;
+        if (s.type === "inbound-rtp" && s.kind === "audio") {
+          level = s.audioLevel || 0;
+          lost = s.packetsLost || 0;
+          received = s.packetsReceived || 0;
+        }
+        if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded") rtt = s.currentRoundTripTime || 0;
+      });
+    } catch {
+      continue;
+    }
+    if (decoded > peer.frames) {
+      peer.frames = decoded;
+      peer.lastFrameAt = Date.now();
+    }
+    const since = Date.now() - peer.lastFrameAt;
+    const on = !peer.remoteCamOff && !peer.remoteAway && (since < 2000 || (peer.remoteCam && since < 12000));
+    if (on !== peer.remoteCam) {
+      peer.remoteCam = on;
+      changed = true;
+    }
+    if (peer.connected && level > top) {
+      top = level;
+      loudest = peer.id;
+    }
+    const newLost = lost - (peer.lost || 0), newReceived = received - (peer.received || 0);
+    peer.lost = lost;
+    peer.received = received;
+    if (peer.connected && (rtt > 0.6 || (newLost > 0 && newLost / (newLost + Math.max(newReceived, 0)) > 0.08))) weak = true;
+  }
+  if (active !== a) return;
+  if (loudest !== a.speaking) {
+    a.speaking = loudest;
+    changed = true;
+  }
+  if (weak !== a.weak) {
+    a.weak = weak;
+    refreshStatus(a);
+    tuneSenders(a);
+  }
+  if (changed) renderGrid(a);
+  checkAlone(a);
+}
+
+/** Every connection of the call (one in a one-to-one call, one per person in a group call). */
+function pcsOf(a) {
+  if (!a.group) return a.pc ? [a.pc] : [];
+  return [...a.peers.values()].filter((p) => !p.closed).map((p) => p.pc);
+}
+
+async function replaceVideo(a, track) {
+  const senders = pcsOf(a)
+    .map((pc) => pc.getTransceivers().find((tr) => tr.receiver.track?.kind === "video" && !tr.stopped)?.sender)
+    .filter(Boolean);
+  await Promise.all(senders.map((sender) => sender.replaceTrack(track).catch(() => {})));
+}
+
+async function replaceAudio(a, track) {
+  const senders = a.group ? [...a.peers.values()].filter((p) => !p.closed).map((p) => p.audioSender) : [a.audioSender];
+  await Promise.all(senders.filter(Boolean).map((sender) => sender.replaceTrack(track).catch(() => {})));
+}
+
+function endGroupParts(a) {
+  clearInterval(a.groupWatch);
+  for (const peer of a.peers.values()) {
+    peer.closed = true;
+    clearTimeout(peer.restartTimer);
+    try {
+      peer.pc.close();
+    } catch {
+      // already closed
+    }
+    peer.audio?.remove();
+  }
+  a.peers.clear();
+  for (const tile of a.tiles.values()) tile.video.srcObject = null;
+  a.tiles.clear();
+  $("#call-grid").replaceChildren();
+  $("#call-screen").classList.remove("group");
+}
+
+// --- the grid: me + everyone in the call (and who is still ringing) ---
+
+function renderGrid(a) {
+  if (active !== a || !a.group) return;
+  const grid = $("#call-grid");
+  const ids = [state.me.id];
+  for (const [id, p] of a.people) {
+    if (id !== state.me.id && (p.status === "joined" || a.peers.has(id) || ringingFresh(p))) ids.push(id);
+  }
+  for (const id of a.peers.keys()) if (!ids.includes(id)) ids.push(id);   // (before the list has come)
+  for (const [id, tile] of a.tiles) {
+    if (!ids.includes(id)) {
+      tile.video.srcObject = null;
+      tile.el.remove();
+      a.tiles.delete(id);
+    }
+  }
+  ids.forEach((id, index) => {
+    let tile = a.tiles.get(id);
+    if (!tile) {
+      tile = makeTile();
+      a.tiles.set(id, tile);
+    }
+    updateTile(a, id, tile);
+    if (grid.children[index] !== tile.el) grid.insertBefore(tile.el, grid.children[index] || null);
+  });
+  grid.dataset.count = String(Math.min(ids.length, 8));
+}
+
+function makeTile() {
+  const video = el("video", { autoplay: true, playsinline: true, muted: true });
+  video.muted = true;   // the sound plays from the person's <audio>
+  const face = el("div", { class: "tile-face" });
+  const note = el("span", { class: "tile-note" });
+  const label = el("span", { class: "tile-name" });
+  return { el: el("div", { class: "tile" }, video, face, note, label), video, face, note, label, faceKey: "" };
+}
+
+function updateTile(a, id, tile) {
+  const mine = id === state.me.id;
+  const peer = a.peers.get(id);
+  const person = mine ? personOf(state.me) : nameOf(id);
+  const key = `${person.name}|${person.url || ""}`;
+  if (tile.faceKey !== key) {
+    tile.face.replaceChildren(avatar(person, "lg"));
+    tile.faceKey = key;
+  }
+  const stream = mine ? (a.camOn ? a.local : null) : peer?.remote || null;
+  if (tile.video.srcObject !== stream) {
+    tile.video.srcObject = stream;
+    if (stream) tile.video.play?.().catch(() => {});
+  }
+  const ringing = !mine && !peer && ringingFresh(a.people.get(id));
+  tile.el.classList.toggle("video", mine ? a.camOn : Boolean(peer?.remoteCam));
+  tile.el.classList.toggle("mine", mine);
+  tile.el.classList.toggle("back-camera", mine && a.facing === "environment");
+  tile.el.classList.toggle("speaking", !mine && a.speaking === id);
+  tile.el.classList.toggle("ringing", ringing);
+  const micOff = mine ? !a.micOn : peer?.remoteMic === false;
+  tile.label.replaceChildren(...[micOff ? icon("mic-off") : null, mine ? t("you") : person.name].filter(Boolean));
+  tile.note.textContent = ringing ? t("ringingNow")
+    : !mine && peer && !peer.connected ? t(peer.pc.connectionState === "failed" || peer.restarted ? "reconnecting" : "connecting")
+    : !mine && peer?.remoteAway ? t("awayShort")
+    : "";
+}
+
+// --- ➕👤 add people (a one-to-one call becomes a group call) ---
+
+async function showAddPeople() {
+  const a = active;
+  if (!a || a.ended) return;
+  const busy = new Set([state.me.id]);
+  if (a.group) {
+    for (const [id, p] of a.people) if (p.status === "joined" || ringingFresh(p)) busy.add(id);
+  } else {
+    busy.add(a.other.id);
+  }
+  // who can be added: the group's people (a call in a group), and everyone I chat with one-to-one
+  const choices = new Map();
+  const conv = getConversation(a.call.conversation_id);
+  if (conv && isGroup(conv)) {
+    if (!getMembers(conv.id).length) await loadMembers(conv.id).catch(() => {});
+    for (const m of getMembers(conv.id)) choices.set(m.user_id, { id: m.user_id, name: m.name, url: m.url });
+  }
+  for (const c of getConversations()) {
+    if (!isGroup(c) && c.other_id && !c.i_blocked) choices.set(c.other_id, personOf(c, "other_"));
+  }
+  const list = [...choices.values()].filter((p) => !busy.has(p.id)).sort((x, y) => (x.name || "").localeCompare(y.name || ""));
+  if (!list.length) return toast(t("addPeopleNone"));
+  const chosen = new Set();
+  const rows = list.map((p) => {
+    const row = el("button", {
+      class: "row pick",
+      type: "button",
+      onclick: () => {
+        if (chosen.has(p.id)) chosen.delete(p.id);
+        else chosen.add(p.id);
+        row.classList.toggle("on", chosen.has(p.id));
+      },
+    }, avatar(p, "sm"), el("span", { class: "row-name" }, p.name), el("span", { class: "tick" }, icon("check")));
+    return row;
+  });
+  const ok = await confirmDialog({ title: t("addPeopleTitle"), ok: t("addPeopleCall"), extra: el("div", { class: "add-people-list" }, ...rows) });
+  if (!ok || !chosen.size || active !== a || a.ended) return;
+  try {
+    const added = await rpc("invite_to_call", { p_call: a.call.id, p_users: [...chosen] });
+    if (active !== a) return;
+    if (!a.group) becomeGroup(a);   // my side: it is a group call now
+    for (const p of list) if (chosen.has(p.id)) names.set(p.id, p);
+    await loadPeople(a);
+    if (added > 0) {
+      notifyCall(a.call.id);   // their phones ring, also with the app closed
+      toast(t("addPeopleRinging", { n: added }));
+    } else {
+      toast(t("addPeopleBusy"));
+    }
+  } catch (error) {
+    toast(errorText(error));
+  }
+}
+
+// --- "A group call is going on — Join" at the top of a group chat ---
+
+/** Shows the bar when a group call goes on in this group (null = no group chat on screen). */
+export async function updateJoinBar(conversationId) {
+  barConv = conversationId || null;
+  const bar = $("#group-call-bar");
+  if (!bar) return;
+  const conv = barConv && getConversation(barConv);
+  if (!conv || !isGroup(conv)) {
+    bar.hidden = true;
+    return;
+  }
+  const { data } = await sb.from("calls").select("*").eq("conversation_id", barConv).eq("is_group", true)
+    .in("status", ["ringing", "accepted"]).is("ended_at", null).order("created_at", { ascending: false }).limit(1);
+  if (barConv !== conv.id) return;
+  const call = data?.[0];
+  bar.hidden = !call || active?.call.id === call.id;
+  if (bar.hidden) return;
+  bar.dataset.call = call.id;
+  setIcon(bar, call.kind === "video" ? "video" : "phone");
+  $("#group-call-bar-text").textContent = t(call.kind === "video" ? "groupVideoOngoing" : "groupVoiceOngoing");
+}
+
+async function joinFromBar() {
+  const id = $("#group-call-bar").dataset.call;
+  if (!id) return;
+  if (active || pending) return toast(t("alreadyInCall"));
+  const { data: call } = await sb.from("calls").select("*").eq("id", id).maybeSingle();
+  if (!isLive(call)) {
+    updateJoinBar(barConv);
+    return toast(t("callAlreadyEnded"));
+  }
+  await joinGroupCall(call, groupCallPerson(getConversation(call.conversation_id)));
 }

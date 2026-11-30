@@ -398,6 +398,12 @@
         <button class="icon-btn brand" type="button" id="btn-video-call" data-i18n-aria="videoCall"><svg class="i"><use href="#i-video"/></svg></button>
         <button class="icon-btn brand" type="button" id="btn-chat-more" data-i18n-aria="more"><svg class="i"><use href="#i-more"/></svg></button>
       </header>
+      <!-- a group call is going on in this group: join it (js/calls.js updateJoinBar) -->
+      <button id="group-call-bar" class="group-call-bar" type="button" hidden>
+        <svg class="i"><use href="#i-video"/></svg>
+        <span class="grow" id="group-call-bar-text"></span>
+        <span class="join" data-i18n="joinCall"></span>
+      </button>
       <!-- search in this chat (⋮ → Search) -->
       <div id="chat-search" class="chat-search" hidden>
         <svg class="i"><use href="#i-search"/></svg>
@@ -466,11 +472,15 @@
       <video id="remote-video" class="remote-video" autoplay playsinline muted></video>
       <audio id="remote-audio" autoplay></audio>
       <div class="call-backdrop" id="call-backdrop"></div>
+      <!-- a group call: everyone in a grid (js/calls.js renderGrid) -->
+      <div class="call-grid" id="call-grid"></div>
       <div class="call-top">
+        <span class="call-title" id="call-title"></span>
         <span class="call-timer" id="call-timer"></span>
       </div>
-      <!-- ← back to the app while the call goes on (like Messenger) -->
+      <!-- like Messenger: ← (back to the app while the call goes on) | name | ➕👤 (add people) -->
       <button class="call-minimize" type="button" id="btn-call-minimize" data-i18n-aria="minimizeCall"><svg class="i"><use href="#i-back"/></svg></button>
+      <button class="call-add" type="button" id="btn-call-add" data-i18n-aria="addPeople" hidden><svg class="i"><use href="#i-person-add"/></svg></button>
       <video id="local-video" class="local-video" autoplay playsinline muted hidden></video>
       <div class="call-center" id="call-center">
         <div id="call-avatar"></div>

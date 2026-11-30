@@ -298,6 +298,7 @@ async function boot() {
     calls.handleCallChange(payload);
     calllog.refreshCalls();
   });
+  onChange("call_participants", (payload) => calls.handleParticipantChange(payload));
   onReconnect(() => {
     chats.refreshChats();
     chat.resync();

@@ -9,7 +9,7 @@ import { t } from "./i18n.js";
 import { getConversation, getConversations, loadChats, refreshChats, deleteChat } from "./chats.js";
 import { isOnline, onPresence } from "./presence.js";
 import { compressImage, videoInfo, uploadFile, mediaContent, openViewer, saveMedia, removeMediaFiles, signedUrl } from "./media.js";
-import { startCall } from "./calls.js";
+import { startCall, updateJoinBar } from "./calls.js";
 import { toggleBlock } from "./contacts.js";
 import { notifyMessage } from "./push.js";
 import { renderEmojiPanel } from "./emoji.js";
@@ -213,6 +213,7 @@ export async function openChat(id) {
   if (isGroup(conv)) await loadMembers(id).catch(() => {});
   if (token !== openToken) return;
   renderHeader();
+  updateJoinBar(id);   // a group call going on here: "Join"
   joinTyping(id);
 
   const { data, error } = await sb
@@ -254,6 +255,7 @@ export function closeChat() {
   current = null;
   openToken++;
   $("#emoji-panel").hidden = true;
+  updateJoinBar(null);
 }
 
 function renderHeader() {
@@ -261,9 +263,9 @@ function renderHeader() {
   const group = isGroup(conv);
   $("#chat-avatar").replaceChildren(group ? groupAvatar(conv, "sm") : avatar(personOf(conv, "other_"), "sm", isOnline(conv.other_id)));
   $("#chat-name").textContent = group ? conv.title : conv.other_display_name;
-  // group calls come with part B of GROUP-PLAN.md
-  $("#btn-voice-call").hidden = group;
-  $("#btn-video-call").hidden = group;
+  // (in a group the call buttons start a group call: everyone's phone rings)
+  $("#btn-voice-call").hidden = false;
+  $("#btn-video-call").hidden = false;
   renderStatus();
   const blocked = Boolean(conv.i_blocked);
   $("#blocked-bar").hidden = !blocked;
@@ -402,6 +404,7 @@ export function handleChange(payload) {
 export async function resync() {
   if (!current?.conv) return;
   const id = current.id;
+  updateJoinBar(id);
   const { data, error } = await sb
     .from("messages")
     .select("*")
@@ -893,6 +896,19 @@ function buildMessage(message) {
 function callRecord(message, iCalled) {
   const meta = message.meta || {};
   const video = meta.call_kind === "video";
+  if (meta.group) {
+    // "Group video call · 12:34 · 3 people" / "Group video call · Nobody answered"
+    const answered = meta.status === "ended";
+    return el("button", {
+      class: "call-record",
+      type: "button",
+      onclick: () => startCall(message.conversation_id, video ? "video" : "audio"),
+      "aria-label": t("callBack"),
+    },
+    el("span", { class: `call-icon ${answered ? "" : "missed"}` }, icon(answered ? (video ? "video" : "phone") : "missed")),
+    el("span", {}, el("b", {}, t(video ? "groupVideoCall" : "groupVoiceCall")),
+      el("small", {}, answered ? `${formatDuration(meta.duration || 0)} · ${t("peopleInCall", { n: meta.people || 2 })}` : t("groupCallNobody"))));
+  }
   const kind = video ? t("videoCall") : t("voiceCall");
   const missedForMe = !iCalled && ["missed", "cancelled", "busy"].includes(meta.status);
   let title;

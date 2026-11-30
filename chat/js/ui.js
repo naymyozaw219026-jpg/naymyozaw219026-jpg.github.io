@@ -233,11 +233,12 @@ export function isDialogOpen() {
   return !$("#dialog").hidden || !$("#sheet").hidden;
 }
 
-/** await confirmDialog({ title, text, ok, danger }) -> true / false */
-export function confirmDialog({ title, text = "", ok = t("ok"), cancel = t("cancel"), danger = false }) {
+/** await confirmDialog({ title, text, ok, danger, extra }) -> true / false (extra: e.g. a list to pick from) */
+export function confirmDialog({ title, text = "", ok = t("ok"), cancel = t("cancel"), danger = false, extra = null }) {
   return openDialog([
     el("h2", {}, title),
     text ? el("p", { class: "dialog-text" }, text) : null,
+    extra,
     el("div", { class: "dialog-buttons" },
       el("button", { class: "btn", type: "button", onclick: () => closeDialog(false) }, cancel),
       el("button", { class: `btn ${danger ? "danger-fill" : "primary"}`, type: "button", onclick: () => closeDialog(true) }, ok)),
