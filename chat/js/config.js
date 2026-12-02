@@ -21,7 +21,7 @@ export const CONFIG = {
   USERNAME_EMAIL_DOMAIN: "naymyozaw219026-jpg.github.io",
 
   APP_NAME: "Fita chat",
-  APP_VERSION: "1.5.2",
+  APP_VERSION: "1.6.0",
   // The download page (APK + install steps), linked from the login screen.
   DOWNLOAD_URL: "https://naymyozaw219026-jpg.github.io/fita/",
   // Full privacy policy (also given to Google Play), linked from the in-app privacy text.
@@ -29,6 +29,11 @@ export const CONFIG = {
   PAGE_SIZE: 50,            // messages loaded at a time
   MEDIA_KEEP_DAYS: 30,      // photos/videos are removed after this many days (free storage is 1 GB)
   MAX_VIDEO_MB: 50,         // Supabase free plan: 50 MB per file
+  // Videos are made smaller on the phone before sending (js/video.js, web 1.6.0):
+  VIDEO_SHORT_SIDE: 720,          // 720p
+  VIDEO_BITRATE: 1000000,         // 1 Mbit/s picture (+ 96 kbit/s sound) = about 8 MB a minute
+  VIDEO_COMPRESS_OVER_MB: 20,     // bigger than this (or sharper than 720p) -> compress
+  VIDEO_MAX_MINUTES: 6,           // longer videos would still be over 50 MB
   IMAGE_MAX_SIDE: 1600,     // photos are resized to at most this many pixels before sending
   RING_SECONDS: 45,         // how long a call rings before it counts as missed
   CONNECT_SECONDS: 45,      // answered but the phones can't reach each other: give up and say why

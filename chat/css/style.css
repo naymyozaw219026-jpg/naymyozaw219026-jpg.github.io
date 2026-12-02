@@ -690,6 +690,11 @@ html.is-offline .screen { top: calc(32px + env(safe-area-inset-top)); }
   color: #fff;
   font-weight: 700;
 }
+.media-box .progress.compressing {
+  font-size: 0.85rem;
+  text-align: center;
+  padding: 0 8px;
+}
 .media-box .tap-load {
   position: absolute;
   inset: 0;
@@ -998,6 +1003,11 @@ html.is-offline .screen { top: calc(32px + env(safe-area-inset-top)); }
 .add-people-list .row { width: 100%; border: 0; background: none; color: inherit; text-align: left; padding: 8px 12px; gap: 12px; }
 .add-people-list .row-name { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .add-people-list .row.pick:not(.on) .tick .i { visibility: hidden; }
+.add-people-list .row.pick.disabled { display: flex; align-items: center; opacity: 0.5; cursor: default; }
+.add-people-list .row-note { flex: none; font-size: 0.8rem; color: var(--text-3); }
+.add-people-list .add-people-empty { padding: 12px; text-align: center; color: var(--text-3); }
+.add-people-search { width: 100%; box-sizing: border-box; margin: 4px 0 6px; padding: 10px 12px; border-radius: 12px;
+  border: 1px solid var(--border); background: var(--surface-2); color: inherit; font: inherit; }
 /* "A group call is going on — Join" at the top of a group chat */
 .group-call-bar { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 16px; border: 0;
   background: #16a34a; color: #fff; font-weight: 700; font-size: 0.92rem; text-align: left; }

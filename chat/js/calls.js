@@ -2495,44 +2495,96 @@ function updateTile(a, id, tile) {
 
 // --- ➕👤 add people (a one-to-one call becomes a group call) ---
 
+/**
+ * Anyone in the call can add people (the server allows every joined person). The list: everyone I
+ * chat with one-to-one, the people of all my groups, and anyone found by username (search box).
+ * People already in the call (joined / ringing) — and, for a call in a group chat, the group's own
+ * people (their phones rang already; they join from the bar) — show greyed out and cannot be added again.
+ */
 async function showAddPeople() {
   const a = active;
   if (!a || a.ended) return;
-  const busy = new Set([state.me.id]);
+  // why someone cannot be added again ("" = can be added)
+  const inCall = new Map([[state.me.id, "you"]]);
   if (a.group) {
-    for (const [id, p] of a.people) if (p.status === "joined" || ringingFresh(p)) busy.add(id);
-  } else {
-    busy.add(a.other.id);
+    for (const [id, p] of a.people) {
+      if (p.status === "joined") inCall.set(id, "inCallNow");
+      else if (ringingFresh(p)) inCall.set(id, "ringingNow");
+    }
+  } else if (a.other?.id) {
+    inCall.set(a.other.id, "inCallNow");
   }
-  // who can be added: the group's people (a call in a group), and everyone I chat with one-to-one
-  const choices = new Map();
   const conv = getConversation(a.call.conversation_id);
+  const groupIds = new Set();
   if (conv && isGroup(conv)) {
     if (!getMembers(conv.id).length) await loadMembers(conv.id).catch(() => {});
-    for (const m of getMembers(conv.id)) choices.set(m.user_id, { id: m.user_id, name: m.name, url: m.url });
+    for (const m of getMembers(conv.id)) groupIds.add(m.user_id);
   }
+  const why = (id) => inCall.get(id) || (groupIds.has(id) ? "inThisGroup" : "");
+
+  const people = new Map();
+  const keep = (p) => {
+    if (p?.id && !people.has(p.id)) people.set(p.id, { id: p.id, name: p.name || "…", url: p.url || null, username: p.username || null });
+  };
   for (const c of getConversations()) {
-    if (!isGroup(c) && c.other_id && !c.i_blocked) choices.set(c.other_id, personOf(c, "other_"));
+    if (!isGroup(c) && c.other_id && !c.i_blocked) keep({ ...personOf(c, "other_"), username: c.other_username });
   }
-  const list = [...choices.values()].filter((p) => !busy.has(p.id)).sort((x, y) => (x.name || "").localeCompare(y.name || ""));
-  if (!list.length) return toast(t("addPeopleNone"));
+  for (const g of getConversations().filter(isGroup)) {
+    if (!getMembers(g.id).length) await loadMembers(g.id).catch(() => {});
+    for (const m of getMembers(g.id)) keep({ id: m.user_id, name: m.name, url: m.url, username: m.username });
+  }
+  if (active !== a || a.ended) return;
+
   const chosen = new Set();
-  const rows = list.map((p) => {
-    const row = el("button", {
-      class: "row pick",
+  const listBox = el("div", { class: "add-people-list" });
+  const row = (p) => {
+    const reason = why(p.id);
+    if (reason) {
+      return el("div", { class: "row pick disabled", "aria-disabled": "true" }, avatar(p, "sm"),
+        el("span", { class: "row-name" }, p.name), el("span", { class: "row-note" }, t(reason)));
+    }
+    const button = el("button", {
+      class: chosen.has(p.id) ? "row pick on" : "row pick",
       type: "button",
       onclick: () => {
         if (chosen.has(p.id)) chosen.delete(p.id);
         else chosen.add(p.id);
-        row.classList.toggle("on", chosen.has(p.id));
+        button.classList.toggle("on", chosen.has(p.id));
       },
     }, avatar(p, "sm"), el("span", { class: "row-name" }, p.name), el("span", { class: "tick" }, icon("check")));
-    return row;
+    return button;
+  };
+  const render = (found = null) => {
+    const shown = found || [...people.values()].filter((p) => p.id !== state.me.id);
+    // who can be added first, then the ones already in (greyed), each by name
+    shown.sort((x, y) => (Boolean(why(x.id)) - Boolean(why(y.id))) || (x.name || "").localeCompare(y.name || ""));
+    listBox.replaceChildren(...(shown.length ? shown.map(row) : [el("p", { class: "add-people-empty" }, t(found ? "noResults" : "addPeopleNone"))]));
+  };
+
+  // search anyone by username (like "New chat")
+  let searchSeq = 0;
+  const search = el("input", {
+    class: "add-people-search", type: "search", autocomplete: "off", autocapitalize: "none", spellcheck: "false",
+    placeholder: t("addPeopleSearch"), "aria-label": t("addPeopleSearch"),
+    oninput: async () => {
+      const query = search.value.trim().toLowerCase().replace(/^@/, "").replace(/[^a-z0-9_]/g, "");
+      const seq = ++searchSeq;
+      if (query.length < 2) return render();
+      const { data } = await sb.from("profiles").select("id, username, display_name, avatar_url")
+        .ilike("username", `${query}%`).neq("id", state.me.id).not("username", "is", null).order("username").limit(20);
+      if (seq !== searchSeq) return;
+      const found = (data || []).map((p) => ({ ...personOf(p), username: p.username }));
+      found.forEach(keep);
+      render(found.map((p) => people.get(p.id)));
+    },
   });
-  const ok = await confirmDialog({ title: t("addPeopleTitle"), ok: t("addPeopleCall"), extra: el("div", { class: "add-people-list" }, ...rows) });
+  render();
+
+  const ok = await confirmDialog({ title: t("addPeopleTitle"), ok: t("addPeopleCall"), extra: el("div", {}, search, listBox) });
   if (!ok || !chosen.size || active !== a || a.ended) return;
+  const list = [...people.values()];
   try {
-    const added = await rpc("invite_to_call", { p_call: a.call.id, p_users: [...chosen] });
+    const added = await rpc("invite_to_call", { p_call: a.call.id, p_users: [...chosen].filter((id) => !why(id)) });
     if (active !== a) return;
     if (!a.group) becomeGroup(a);   // my side: it is a group call now
     for (const p of list) if (chosen.has(p.id)) names.set(p.id, p);

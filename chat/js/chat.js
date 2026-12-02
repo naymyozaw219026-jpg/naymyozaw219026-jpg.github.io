@@ -9,6 +9,7 @@ import { t } from "./i18n.js";
 import { getConversation, getConversations, loadChats, refreshChats, deleteChat } from "./chats.js";
 import { isOnline, onPresence } from "./presence.js";
 import { compressImage, videoInfo, uploadFile, mediaContent, openViewer, saveMedia, removeMediaFiles, signedUrl } from "./media.js";
+import { compressSupported, shouldCompress, compressVideo, hasSound, extensionFor } from "./video.js";
 import { startCall, updateJoinBar } from "./calls.js";
 import { toggleBlock } from "./contacts.js";
 import { notifyMessage } from "./push.js";
@@ -523,7 +524,8 @@ async function sendFiles(files) {
       toast(t("errFileType"));
       continue;
     }
-    if (isVideo && file.size > CONFIG.MAX_VIDEO_MB * 1024 * 1024) {
+    // a big video can still go when this phone can make it smaller (sendOneFile decides)
+    if (isVideo && file.size > CONFIG.MAX_VIDEO_MB * 1024 * 1024 && !compressSupported()) {
       toast(t("errTooBig", { mb: CONFIG.MAX_VIDEO_MB }), 5000);
       continue;
     }
@@ -571,18 +573,46 @@ async function sendOneFile(file, kind) {
       await uploadFile("media", path, photo.blob, photo.mime, { onProgress, signal: controller.signal });
     } else {
       const info = await videoInfo(file);
-      const ext = (file.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "") ||
-        (file.type.split("/")[1] || "mp4").replace("quicktime", "mov");
+      const localUrl = info.poster ? URL.createObjectURL(info.poster) : null;
+      if (localUrl) setMeta(id, { width: info.width, height: info.height, duration: Math.round(info.duration || 0) }, localUrl);
+
+      // web 1.6.0: big / sharper-than-720p videos are made smaller first (MEDIA-STORAGE-PLAN.md B)
+      let video = { blob: file, mime: file.type || "video/mp4", width: info.width, height: info.height, compressed: false };
+      if (shouldCompress(file, info)) {
+        setCompress(id, 0);
+        try {
+          const small = await compressVideo(file, info, { onProgress: (p) => setCompress(id, p), signal: controller.signal });
+          // the original had sound but the new file has none: keep the original (some phones drop it)
+          const soundLost = small.hadSound && (await hasSound(small.blob)) === false;
+          if (!soundLost && small.blob.size > 0 && small.blob.size < file.size) {
+            video = { blob: small.blob, mime: small.mime, width: small.width, height: small.height, compressed: true };
+          }
+        } catch (error) {
+          if (error?.name === "AbortError") throw error;
+          console.warn("video compression failed, sending the original", error);
+        }
+        setCompress(id, null);
+      }
+      if (video.blob.size > CONFIG.MAX_VIDEO_MB * 1024 * 1024) {
+        const text = info.duration > CONFIG.VIDEO_MAX_MINUTES * 60
+          ? t("errVideoTooLong", { min: CONFIG.VIDEO_MAX_MINUTES })
+          : t("errTooBig", { mb: CONFIG.MAX_VIDEO_MB });
+        throw Object.assign(new Error(text), { userText: text });
+      }
+
+      const ext = video.compressed ? extensionFor(video.mime)
+        : (file.name.split(".").pop() || "").toLowerCase().replace(/[^a-z0-9]/g, "") ||
+          (file.type.split("/")[1] || "mp4").replace("quicktime", "mov");
       path = `${conversationId}/${id}.${ext.slice(0, 5)}`;
       const posterPath = `${conversationId}/${id}-poster.jpg`;
       meta = {
-        width: info.width, height: info.height, duration: Math.round(info.duration || 0),
-        size: file.size, mime: file.type || "video/mp4", poster_path: info.poster ? posterPath : null,
+        width: video.width, height: video.height, duration: Math.round(info.duration || 0),
+        size: video.blob.size, mime: video.mime, poster_path: info.poster ? posterPath : null,
       };
-      const localUrl = info.poster ? URL.createObjectURL(info.poster) : null;
+      if (video.compressed) meta.original_size = file.size;
       setMeta(id, meta, localUrl);
       if (info.poster) await uploadFile("media", posterPath, info.poster, "image/jpeg", { signal: controller.signal });
-      await uploadFile("media", path, file, file.type || "video/mp4", { onProgress, signal: controller.signal });
+      await uploadFile("media", path, video.blob, video.mime, { onProgress, signal: controller.signal });
     }
 
     const { data, error } = await sb
@@ -604,7 +634,7 @@ async function sendOneFile(file, kind) {
       dropLocal(id);
     } else {
       merge([{ id, conversation_id: conversationId, pending: false, failed: true }]);
-      toast(/row-level security/i.test(error.message || "") ? t("errBlockedSend") : errorText(error), 5000);
+      toast(error.userText || (/row-level security/i.test(error.message || "") ? t("errBlockedSend") : errorText(error)), 5000);
     }
   } finally {
     uploads.delete(id);
@@ -625,6 +655,17 @@ function setProgress(id, progress) {
   if (message?.local) message.local.progress = progress;
   const label = nodes.get(id)?.querySelector(".progress");
   if (label) label.textContent = `${Math.round(progress * 100)}%`;
+}
+
+/** "Compressing 45%" on a video being made smaller; null = done (the upload % follows). */
+function setCompress(id, progress) {
+  const message = messages.find((m) => m.id === id);
+  if (message?.local) message.local.compress = progress;
+  const label = nodes.get(id)?.querySelector(".progress");
+  if (label) {
+    label.textContent = progress === null ? "0%" : t("compressing", { p: Math.round(progress * 100) });
+    label.classList.toggle("compressing", progress !== null);
+  }
 }
 
 function dropLocal(id) {

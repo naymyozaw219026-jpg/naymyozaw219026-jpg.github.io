@@ -253,7 +253,10 @@ export function mediaContent(message, onOpen) {
   if (message.local) {
     if (message.local.url) img.src = message.local.url;
     else img.hidden = true;
-    box.append(el("span", { class: "progress" }, `${Math.round((message.local.progress || 0) * 100)}%`));
+    const compressing = message.local.compress !== undefined && message.local.compress !== null;
+    box.append(el("span", { class: compressing ? "progress compressing" : "progress" }, compressing
+      ? t("compressing", { p: Math.round(message.local.compress * 100) })
+      : `${Math.round((message.local.progress || 0) * 100)}%`));
     box.disabled = true;
     return box;
   }
