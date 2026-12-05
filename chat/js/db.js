@@ -123,6 +123,15 @@ export const PROFILE_COLUMNS = "id, username, display_name, phone, avatar_url, s
 export async function loadMe() {
   const { data, error } = await sb.from("profiles").select(PROFILE_COLUMNS).eq("id", state.session.user.id).maybeSingle();
   if (error) throw error;
+  if (data) {
+    // web 1.6.2: my number and who may see it live in their own table, which only I can read
+    // (PHONE-PRIVACY-PLAN.md). A database without it yet: the number is still in profiles.
+    const { data: own, error: phoneError } = await sb.from("profile_phones").select("phone, visibility").eq("user_id", data.id).maybeSingle();
+    if (!phoneError) {
+      data.phone = own?.phone ?? data.phone ?? null;
+      data.phone_visibility = own?.visibility || "contacts";
+    }
+  }
   state.me = data;
   return data;
 }

@@ -10,6 +10,7 @@ import { getConversation, getConversations, loadChats, refreshChats, deleteChat 
 import { isOnline, onPresence } from "./presence.js";
 import { compressImage, videoInfo, uploadFile, mediaContent, openViewer, saveMedia, removeMediaFiles, signedUrl } from "./media.js";
 import { compressSupported, shouldCompress, compressVideo, hasSound, extensionFor } from "./video.js";
+import { openReport } from "./report.js";
 import { startCall, updateJoinBar } from "./calls.js";
 import { toggleBlock } from "./contacts.js";
 import { notifyMessage } from "./push.js";
@@ -119,23 +120,36 @@ export function initChat() {
 
   // Long press (phone) or right click (computer) on a message opens its menu.
   const list = $("#message-list");
+  // two fingers on the screen (zooming, a pinch) are never a long press — not even for a moment after
+  const fingers = new Set();
+  let twoFingersAt = 0;
+  const twoFingersLately = () => Date.now() - twoFingersAt < 1500;
   list.addEventListener("contextmenu", (event) => {
     const node = event.target.closest(".msg");
     if (!node) return;
     event.preventDefault();
+    if (twoFingersLately()) return;
     openMessageMenu(node.dataset.id);
   });
   let pressTimer = null;
   list.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "mouse") fingers.add(event.pointerId);
+    if (fingers.size > 1) {
+      twoFingersAt = Date.now();
+      clearTimeout(pressTimer);
+      pressTimer = null;
+      return;
+    }
     const node = event.target.closest(".msg");
     if (!node || event.pointerType === "mouse") return;
     pressTimer = setTimeout(() => {
       pressTimer = null;
-      openMessageMenu(node.dataset.id);
+      if (!twoFingersLately()) openMessageMenu(node.dataset.id);
     }, 550);
   });
   for (const type of ["pointerup", "pointercancel", "pointermove"]) {
-    list.addEventListener(type, () => {
+    list.addEventListener(type, (event) => {
+      if (type !== "pointermove") fingers.delete(event.pointerId);
       clearTimeout(pressTimer);
       pressTimer = null;
     });
@@ -331,6 +345,10 @@ function chatMenu() {
       { icon: "person", label: t("viewContact"), onClick: () => (location.hash = `#/user/${conv.id}`) },
       { icon: "share", label: t("shareTheirUsername"), onClick: () => shareText(conv.other_username) },
       { icon: "block", label: conv.i_blocked ? t("unblock") : t("block"), danger: !conv.i_blocked, onClick: () => toggleBlock(conv) },
+      {
+        icon: "flag", label: t("reportPersonMenu", { name: conv.other_display_name }), danger: true,
+        onClick: () => openReport({ person: { id: conv.other_id, name: conv.other_display_name }, conversationId: conv.id }),
+      },
       {
         icon: "delete", label: t("deleteChat"), danger: true,
         onClick: async () => {
@@ -719,11 +737,38 @@ function openMessageMenu(id) {
   if (mine && isGroup(current?.conv) && settled && !deleted) {
     items.push({ icon: "checks", label: t("seenBy"), onClick: () => showSeenBy(message) });
   }
+  // web 1.6.3: 🚩 report someone else's message (not call records or group notices)
+  if (!mine && !deleted && settled && message.kind !== "call" && message.kind !== "system") {
+    items.push({
+      icon: "flag", label: t("report"), danger: true,
+      onClick: () => openReport({ message: { id: message.id, senderName: senderName(message) }, conversationId: current?.id }),
+    });
+  }
+  // web 1.6.1: any message (mine or someone else's) can be removed from my own view only
+  if (!message.pending && !message.failed && !message.local) {
+    items.push({ icon: "delete", label: t("deleteForMe"), danger: true, onClick: () => hideMessage(message) });
+  }
   if (mine && !deleted && message.kind !== "call" && !message.pending && !message.failed) {
     items.push({ icon: "delete", label: t("deleteForEveryone"), danger: true, onClick: () => deleteMessage(message) });
   }
   const top = !deleted && settled && message.kind !== "call" ? reactionPicker(message) : null;
   if (items.length || top) openSheet({ items, top });
+}
+
+/** "Delete for me": gone from my chat only; the others keep it (DELETE-FOR-ME-PLAN.md). */
+async function hideMessage(message) {
+  const conv = current?.conv;
+  const text = isGroup(conv) ? t("deleteForMeTextGroup")
+    : t("deleteForMeText", { name: conv?.other_display_name || t("someone") });
+  const ok = await confirmDialog({ title: t("deleteForMeTitle"), text, ok: t("delete"), danger: true });
+  if (!ok) return;
+  try {
+    await rpc("hide_message", { p_message: message.id });
+    dropLocal(message.id);
+    refreshChats();
+  } catch (error) {
+    toast(errorText(error));
+  }
 }
 
 async function deleteMessage(message) {

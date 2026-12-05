@@ -21,11 +21,13 @@ export const CONFIG = {
   USERNAME_EMAIL_DOMAIN: "naymyozaw219026-jpg.github.io",
 
   APP_NAME: "Fita chat",
-  APP_VERSION: "1.6.0",
+  APP_VERSION: "1.6.3",
   // The download page (APK + install steps), linked from the login screen.
   DOWNLOAD_URL: "https://naymyozaw219026-jpg.github.io/fita/",
   // Full privacy policy (also given to Google Play), linked from the in-app privacy text.
   PRIVACY_URL: "https://naymyozaw219026-jpg.github.io/fita/privacy/",
+  // Terms of use (web 1.6.3): what is not allowed, reports, blocking — linked at sign-up and in About.
+  TERMS_URL: "https://naymyozaw219026-jpg.github.io/fita/terms/",
   PAGE_SIZE: 50,            // messages loaded at a time
   MEDIA_KEEP_DAYS: 30,      // photos/videos are removed after this many days (free storage is 1 GB)
   MAX_VIDEO_MB: 50,         // Supabase free plan: 50 MB per file

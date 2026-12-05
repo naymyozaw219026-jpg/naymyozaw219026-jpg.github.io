@@ -36,7 +36,10 @@ export function showProfile() {
   if (!me) return;
   $("#profile-avatar").replaceChildren(avatar(meAsPerson(), "xl"));
   $("#profile-name").textContent = me.display_name;
-  $("#profile-sub").textContent = me.phone ? `${me.phone} · @${me.username}` : `@${me.username}`;
+  // 🔒: my number is set to "only me" (web 1.6.2)
+  $("#profile-sub").textContent = me.phone
+    ? `${me.phone}${me.phone_visibility === "nobody" ? " 🔒" : ""} · @${me.username}`
+    : `@${me.username}`;
 
   const go = (page) => () => (location.hash = `#/settings/${page}`);
   $("#profile-menu").replaceChildren(...[
@@ -127,8 +130,11 @@ export function showSettingsPage(page) {
   const [titleKey, build] = PAGES[page] || PAGES.account;
   $("#settings-title").textContent = t(titleKey);
   const box = $("#settings-page");
-  box.replaceChildren();
-  build(box);
+  // Each visit builds into a fresh container: a page that is still loading (the blocked list waits
+  // for the server) and finishes after you moved on fills its own detached box, not the new page.
+  const content = el("div", { class: "settings-content" });
+  box.replaceChildren(content);
+  build(content);
   box.scrollTop = 0;
 }
 
@@ -176,7 +182,9 @@ function accountPage(box) {
       if (!name) return toast(t("errDisplayName"));
       if (!PHONE.test(phone)) return toast(t("errPhone"));
       setBusy(save, true);
-      const { error } = await sb.from("profiles").update({ display_name: name, phone: phone || null }).eq("id", me.id);
+      let { error } = await sb.from("profiles").update({ display_name: name }).eq("id", me.id);
+      // the number goes to its own private table (web 1.6.2), only when it changed
+      if (!error && (phone || null) !== (me.phone || null)) ({ error } = await sb.rpc("set_my_phone", { p_phone: phone }));
       setBusy(save, false);
       if (error) return toast(errorText(error));
       me.display_name = name;
@@ -300,6 +308,20 @@ async function privacyPage(box) {
         el("span", { class: "mi-icon" }, icon("block")),
         el("span", { class: "mi-text" }, t("blockedPeople"), el("small", {}, t("blockedCount", { n: count || 0 }))),
         icon("chevron"))),
+    // web 1.6.2: who can see my phone number — the server itself keeps it from everyone else
+    card(t("phoneVisibility"),
+      radios("phone-visibility", [["everyone", t("phoneEveryone")], ["contacts", t("phoneContacts")], ["nobody", t("phoneNobody")]],
+        state.me.phone_visibility || "contacts", async (choice) => {
+          try {
+            await rpc("set_phone_visibility", { p_visibility: choice });
+            state.me.phone_visibility = choice;
+            document.dispatchEvent(new Event("profilechange"));
+            toast(t("saved"));
+          } catch (error) {
+            toast(errorText(error));
+          }
+        }),
+      el("p", { class: "note" }, state.me.phone ? t("phoneVisibilityNote") : t("phoneNoneYet"))),
     card(t("security"), ...passwordSection()),
     card(t("yourData"),
       el("div", { class: "prose" }, el("p", {}, t("dataStoredNote", { days: CONFIG.MEDIA_KEEP_DAYS }))),
@@ -447,7 +469,9 @@ function aboutPage(box) {
         ? el("button", { class: "btn primary", type: "button", onclick: installApp, style: { marginTop: "12px" } }, icon("install"), t("installApp"))
         : null),
     card(t("privacyTitle"),
-      el("div", { class: "prose" }, el("p", {}, t("privacyText", { days: CONFIG.MEDIA_KEEP_DAYS })), privacyLink())),
+      el("div", { class: "prose" }, el("p", {}, t("privacyText", { days: CONFIG.MEDIA_KEEP_DAYS })), privacyLink()),
+      // web 1.6.3: terms of use (what is not allowed, reports, blocking)
+      el("a", { class: "btn", href: CONFIG.TERMS_URL, target: "_blank", rel: "noopener", style: { marginTop: "12px" } }, icon("flag"), t("termsOfUse"))),
     card("",
       el("button", { class: "btn", type: "button", onclick: checkForUpdate }, icon("download"), t("checkUpdates")),
       el("button", { class: "btn", type: "button", onclick: () => shareText(location.origin + location.pathname, t("linkCopied")) }, icon("share"), t("shareApp"))),

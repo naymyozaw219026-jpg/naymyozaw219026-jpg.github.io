@@ -231,6 +231,8 @@ async function signup(event) {
     $("#signup-photo img").hidden = true;
   } catch (error) {
     if (isNetworkError(error) && await tryOtherWay(form)) return;   // "is the name free?" etc. failed: blocked way
+    // web 1.6.3: too many wrong codes lately (someone guessing) — wait a little
+    if (/too many tries/i.test(error?.message || "")) return fail(t("errTooManyTries"));
     fail(errorText(error));
   } finally {
     setBusy(button, false);

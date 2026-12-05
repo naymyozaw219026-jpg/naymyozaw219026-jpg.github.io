@@ -226,6 +226,11 @@ export function notifyCallEnded(callId) {
   invokeQuietly({ type: "call_end", call_id: callId });
 }
 
+/** I just reported something (web 1.6.3): the app owner's phone is told. */
+export function notifyReport(reportId) {
+  invokeQuietly({ type: "report", report_id: reportId });
+}
+
 export async function sendTestNotification() {
   const { data, error } = await sb.functions.invoke("send-push", { body: { type: "test" } });
   if (error) throw error;

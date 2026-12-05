@@ -5,6 +5,7 @@ import { t } from "./i18n.js";
 import { getConversations, getConversation, loadChats, onChatsChange } from "./chats.js";
 import { isOnline } from "./presence.js";
 import { startCall } from "./calls.js";
+import { openReport } from "./report.js";
 
 let searchSeq = 0;
 
@@ -148,7 +149,16 @@ export async function showUserPage(conversationId) {
         class: "menu-item danger",
         type: "button",
         onclick: () => toggleBlock(c),
-      }, el("span", { class: "mi-icon" }, icon("block")), el("span", { class: "mi-text" }, c.i_blocked ? t("unblockName", { name: c.other_display_name }) : t("blockName", { name: c.other_display_name })))));
+      }, el("span", { class: "mi-icon" }, icon("block")), el("span", { class: "mi-text" }, c.i_blocked ? t("unblockName", { name: c.other_display_name }) : t("blockName", { name: c.other_display_name }))),
+      // web 1.6.3: 🚩 report (the app owner looks at it; they are not told)
+      el("button", {
+        class: "menu-item danger",
+        type: "button",
+        onclick: async () => {
+          const sent = await openReport({ person: { id: c.other_id, name: c.other_display_name }, conversationId: c.id });
+          if (sent && !$("#screen-user").hidden) showUserPage(c.id);   // "Block" may have changed
+        },
+      }, el("span", { class: "mi-icon" }, icon("flag")), el("span", { class: "mi-text" }, t("reportPersonMenu", { name: c.other_display_name })))));
 }
 
 function infoItem(iconName, label, value, onClick) {

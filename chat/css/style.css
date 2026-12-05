@@ -863,6 +863,7 @@ html.is-offline .screen { top: calc(32px + env(safe-area-inset-top)); }
 
 /* settings pages */
 .settings-page { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.settings-content { display: flex; flex-direction: column; gap: 14px; }
 .card { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px; }
 .card h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-2); font-weight: 700; margin-bottom: 12px; }
 .card p.note { color: var(--text-2); font-size: 0.88rem; margin-top: 8px; }
@@ -1212,3 +1213,7 @@ html.is-offline.call-minimized .screen { top: calc(76px + env(safe-area-inset-to
 /* on a call screen the buttons sit at the bottom: messages go above them */
 #app:has(.call-screen:not([hidden])) ~ .toast,
 #app:has(.incoming-screen:not([hidden])) ~ .toast { bottom: calc(190px + env(safe-area-inset-bottom)); }
+/* 🚩 report dialog (web 1.6.3) */
+.report-form { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+.report-note { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); color: inherit; font: inherit; resize: vertical; }
+.report-block-row { display: flex; align-items: center; gap: 8px; font-weight: 600; }
