@@ -17,6 +17,7 @@ import * as push from "./push.js";
 import * as groups from "./groups.js";
 import { startRealtime, stopRealtime, onChange, onReconnect } from "./realtime.js";
 import { startPresence, stopPresence } from "./presence.js";
+import { initStories, startStories, stopStories } from "./stories.js";
 import { cleanupExpiredMedia } from "./media.js";
 import { playMessageSound } from "./sounds.js";
 import { watchForUpdates } from "./update.js";
@@ -203,6 +204,7 @@ function startServices() {
   servicesRunning = true;
   startRealtime();
   startPresence();
+  startStories();
   calls.startCallService();
   push.onLogin();
   setTimeout(() => cleanupExpiredMedia().catch(() => {}), 10000);
@@ -213,6 +215,7 @@ function stopServices() {
   servicesRunning = false;
   stopRealtime();
   stopPresence();
+  stopStories();
   calls.stopCallService();
 }
 
@@ -271,6 +274,7 @@ async function boot() {
   calls.initCalls();
   profile.initProfile();
   groups.initGroups();
+  initStories();
 
   $$("[data-back]").forEach((button) => button.addEventListener("click", goBack));
   window.addEventListener("hashchange", () => {

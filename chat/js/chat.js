@@ -11,6 +11,7 @@ import { isOnline, onPresence } from "./presence.js";
 import { compressImage, videoInfo, uploadFile, mediaContent, openViewer, saveMedia, removeMediaFiles, signedUrl } from "./media.js";
 import { compressSupported, shouldCompress, compressVideo, hasSound, extensionFor } from "./video.js";
 import { openReport } from "./report.js";
+import { storyReplyQuote } from "./stories.js";
 import { startCall, updateJoinBar } from "./calls.js";
 import { toggleBlock } from "./contacts.js";
 import { notifyMessage } from "./push.js";
@@ -946,6 +947,8 @@ function buildMessage(message) {
   } else if (message.kind === "voice") {
     bubble.append(voicePlayer(message));
   } else if (message.kind === "text") {
+    // web 1.7.0: a reply to a story — "Replied to your story" (with its picture while it lives)
+    if (message.meta?.story) bubble.append(storyReplyQuote(message.meta.story, mine));
     bubble.append(el("div", { class: "text" }, linkify(message.body || "")));
   } else if (isMedia) {
     const title = `${senderName(message)} · ${formatTime(new Date(message.created_at))}`;
