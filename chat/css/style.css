@@ -176,7 +176,8 @@ html.fit-height #app { height: var(--app-h); }
 .btn.primary:disabled { opacity: 0.6; box-shadow: none; }
 .btn.small { width: auto; min-height: 40px; padding: 0 18px; font-size: 0.92rem; }
 .btn.danger { color: var(--danger); }
-.btn.google { width: 100%; background: var(--surface); }
+/* web 1.9.3: Google's own white "Continue with Google" style, in light and dark (user chose "C") */
+.btn.google { width: 100%; background: #fff; color: #1f1f1f; border: 1px solid #747775; }
 .btn.google .i { width: 22px; height: 22px; }
 
 .link-btn { border: 0; background: none; padding: 4px; color: var(--brand); font-weight: 600; font-size: 0.92rem; }

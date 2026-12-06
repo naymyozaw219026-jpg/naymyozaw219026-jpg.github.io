@@ -2,7 +2,7 @@
 //
 // Pages are chosen by the address (#/chats, #/chat/<id>, #/settings/account, ...), so the
 // phone's Back button, reloading, and links from notifications all work.
-import { sb, state, isConfigured, loadMe, checkRoute, routeKnown } from "./db.js";
+import { sb, state, isConfigured, loadMe, checkRoute, routeKnown, googleAnswer } from "./db.js";
 import { applyI18n, getLang, t } from "./i18n.js";
 import { $, $$, showScreen, toast, errorText, overlayOpen, alertDialog } from "./ui.js";
 import { CONFIG } from "./config.js";
@@ -359,8 +359,16 @@ async function boot() {
   const started = Date.now();
   const { data } = await sb.auth.getSession();
   tidyAuthRedirect();
-  await setSession(data.session);
+  // back from Google on the Myanmar bridge (web 1.9.3): log in / link with its token first
+  const google = googleAnswer ? await auth.finishGoogle(data.session) : null;
+  await setSession(google?.session || data.session);
   setTimeout(hideSplash, Math.max(0, 600 - (Date.now() - started)));
+  // back from Google after "Link Google" (Settings › Linked accounts, web 1.9.3)
+  if (sessionStorage.getItem("linkingGoogle") === "1" || google?.mode === "link") {
+    sessionStorage.setItem("linkingGoogle", "");
+    if (state.session?.user?.identities?.some((i) => i.provider === "google")) toast(t("linkedGoogleDone"), 6000);
+    if (state.me) location.replace("#/settings/linked");
+  }
 
   sb.auth.onAuthStateChange((event, session) => {
     // Supabase advises not to await other Supabase calls inside this callback: defer.

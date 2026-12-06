@@ -1,5 +1,5 @@
 // Log in, create account, Google sign-in, "forgot password", and picking a username (Google accounts).
-import { sb, state, rpc, loadMe, usernameToEmail, checkRoute } from "./db.js";
+import { sb, state, rpc, loadMe, usernameToEmail, checkRoute, usingBridge, API_URL, googleAnswer } from "./db.js";
 import { CONFIG } from "./config.js";
 import { $, $$, el, errorText, initPasswordEyes, alertDialog, setBusy, toast, isNetworkError } from "./ui.js";
 import { t } from "./i18n.js";
@@ -8,6 +8,7 @@ import { canInstall, installApp, isStandalone } from "./push.js";
 import { renderLoginAccounts } from "./accounts.js";
 
 const USERNAME = /^[a-z0-9_]{3,20}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE = /^[0-9+() -]{0,20}$/;
 let signupPhoto = null;   // File chosen on the sign-up page
 let codeRequired = true;   // until the server says otherwise (see refreshSignupCode)
@@ -29,7 +30,7 @@ export function initAuth() {
   $("#btn-forgot").addEventListener("click", forgotPassword);
   $("#signup-photo").addEventListener("click", () => pickPhoto());
   $$("[data-google-login]").forEach((button) => button.addEventListener("click", googleLogin));
-  $$(".google-area").forEach((area) => (area.hidden = !CONFIG.GOOGLE_LOGIN));
+  showGoogleButtons();
   $$("[data-show-privacy]").forEach((button) => button.addEventListener("click", showPrivacy));
   // (only on this phone — web 1.9.0; other devices stay logged in)
   $$("[data-logout]").forEach((button) => button.addEventListener("click", () => sb.auth.signOut({ scope: "local" })));
@@ -135,12 +136,14 @@ async function login(event) {
   fail("");
   const username = form.username.value.trim().toLowerCase();
   const password = form.password.value;
-  if (!USERNAME.test(username)) return fail(t("errUsername"));
+  const byEmail = username.includes("@");   // web 1.10.0: a username or an email (EMAIL-LOGIN-PLAN.md)
+  if (byEmail ? !EMAIL.test(username) : !USERNAME.test(username)) return fail(t(byEmail ? "errEmail" : "errUsername"));
   if (!password) return fail(t("errPasswordEmpty"));
 
   const button = form.querySelector('[type="submit"]');
   setBusy(button, true);
   try {
+    if (byEmail) return await emailLogin(form, username, password, fail);
     const { error } = await sb.auth.signInWithPassword({ email: usernameToEmail(username), password });
     if (error) {
       const wrong = error.code === "invalid_credentials" || /invalid login/i.test(error.message);
@@ -155,6 +158,31 @@ async function login(event) {
   } finally {
     setBusy(button, false);
   }
+}
+
+/**
+ * Email + password (web 1.10.0): the server function "email-login" finds the account by the email
+ * (the Gmail of a linked Google account), logs in itself and gives the login back. A wrong email and a
+ * wrong password get the same answer. It goes the same way as everything else (the bridge in Myanmar).
+ */
+async function emailLogin(form, email, password, fail) {
+  const { data, error } = await sb.functions.invoke("email-login", { body: { email, password } });
+  if (error) {
+    let code = "";
+    try {
+      code = (await error.context?.json?.())?.error || "";
+    } catch {
+      // no answer from the function itself (network): below
+    }
+    if (code === "wrong") return fail(t("errLoginEmail"));
+    if (code === "too_many") return fail(t("errTooManyTries"));
+    const cause = error.context instanceof Error ? error.context : error;   // (no answer at all: the network error)
+    if (!code && isNetworkError(cause) && await tryOtherWay(form)) return;
+    return fail(errorText(cause));
+  }
+  const { error: sessionError } = await sb.auth.setSession(data.session);   // app.js (onAuthStateChange) opens the chats
+  if (sessionError) return fail(errorText(sessionError));
+  form.password.value = "";
 }
 
 // --- create account ---
@@ -264,14 +292,102 @@ function authErrorText(error) {
   return errorText(error);
 }
 
-// --- Google ---
+// --- Google (GOOGLE-LOGIN-PLAN.md) ---
+
+/**
+ * Google login can be offered here: the app allows it and Supabase has it switched on (asked once in a
+ * while, remembered). On the Myanmar bridge the app also needs its Google client ID: Google's usual
+ * way back goes through supabase.co, which some providers block there, so Google answers the app
+ * itself instead (startGoogle — GOOGLE-LOGIN-PLAN.md §5).
+ */
+export const googleReady = () => CONFIG.GOOGLE_LOGIN && localStorage.getItem("googleOn") === "1" &&
+  (!usingBridge() || Boolean(CONFIG.GOOGLE_CLIENT_ID));
+
+function showGoogleButtons() {
+  const show = () => $$(".google-area").forEach((area) => (area.hidden = !googleReady()));
+  show();
+  if (!CONFIG.GOOGLE_LOGIN || (usingBridge() && !CONFIG.GOOGLE_CLIENT_ID)) return;
+  fetch(`${API_URL}/auth/v1/settings`, { headers: { apikey: CONFIG.SUPABASE_KEY }, cache: "no-store" })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((settings) => {
+      if (!settings) return;
+      localStorage.setItem("googleOn", settings.external?.google ? "1" : "0");
+      show();
+    })
+    .catch(() => {});   // (no answer: as last time)
+}
 
 async function googleLogin() {
+  if (usingBridge()) return startGoogle("login");
   const { error } = await sb.auth.signInWithOAuth({
     provider: "google",
     options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: "select_account" } },
   });
   if (error) toast(errorText(error), 6000);
+}
+
+const hex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+/**
+ * Google on the bridge (Myanmar): the whole page goes to Google, which comes back to the app itself
+ * with an ID token (#id_token=…, taken out of the address at once — db.js googleAnswer); finishGoogle
+ * gives it to Supabase through the bridge. No popup (not dependable inside the APK).
+ * state: it really is the answer to our own question (nobody can slip their login in);
+ * nonce: Supabase takes the token only together with the half kept here — a token alone is useless.
+ * mode: "login" (login page) or "link" (Settings › Linked accounts).
+ */
+export async function startGoogle(mode) {
+  const nonce = hex(crypto.getRandomValues(new Uint8Array(24)));
+  const ask = hex(crypto.getRandomValues(new Uint8Array(24)));   // (our question's number: "state")
+  sessionStorage.setItem("googleWay", JSON.stringify({ state: ask, nonce, mode }));
+  const params = new URLSearchParams({
+    client_id: CONFIG.GOOGLE_CLIENT_ID,
+    redirect_uri: location.origin + location.pathname.replace(/[^/]*$/, ""),   // the app (…/chat/), as set in Google Cloud
+    response_type: "id_token",
+    scope: "openid email profile",
+    nonce: hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(nonce))),   // (Supabase compares it with the hash of ours)
+    state: ask,
+    prompt: "select_account",
+  });
+  location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
+}
+
+/**
+ * Back from Google on the bridge (app.js boot, before the app opens): log in with the token, or link
+ * it to the account logged in now. Returns { mode, session } — session: the login to go on with
+ * (null: the one there was) — or null when the answer was not ours.
+ */
+export async function finishGoogle(current) {
+  let way = null;
+  try {
+    way = JSON.parse(sessionStorage.getItem("googleWay") || "null");
+  } catch {
+    // unreadable: as if there was none
+  }
+  sessionStorage.removeItem("googleWay");
+  if (!googleAnswer || !way || way.state !== googleAnswer.state) {
+    toast(t("errGoogleAgain"), 6000);   // not the answer to our own question: never used
+    return null;
+  }
+  const result = { mode: way.mode, session: null };
+  if (googleAnswer.error) {
+    // (access_denied: "Cancel" on Google's page — nothing to say)
+    if (googleAnswer.error !== "access_denied") toast(t("errGoogleAgain"), 6000);
+    return result;
+  }
+  if (way.mode === "link" && !current) {
+    toast(t("errGoogleAgain"), 6000);   // logged out meanwhile: never a new account by mistake
+    return result;
+  }
+  const credentials = { provider: "google", token: googleAnswer.token, nonce: way.nonce };
+  const { data, error } = way.mode === "link" ? await sb.auth.linkIdentity(credentials) : await sb.auth.signInWithIdToken(credentials);
+  if (error) {
+    const taken = error.code === "identity_already_exists" || /already linked/i.test(error.message || "");
+    toast(taken ? t("googleTaken") : isNetworkError(error) ? errorText(error) : t("errGeneric", { msg: error.message || "" }), 8000);
+    return result;
+  }
+  result.session = data?.session || null;
+  return result;
 }
 
 /** Google accounts choose a username once (and give the sign-up code if one is set). */

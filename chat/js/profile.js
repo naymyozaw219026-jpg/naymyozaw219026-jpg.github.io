@@ -3,7 +3,7 @@
 // privacy, Help & feedback, About → Log out. Nothing was taken away — every old page still opens by its
 // address; some things only moved: the phone number → Settings › Phone number, "show when I'm online"
 // → Settings, the password → Security & privacy, language / theme / text size → Settings (a quick menu).
-import { sb, state, rpc } from "./db.js";
+import { sb, state, rpc, usingBridge } from "./db.js";
 import { CONFIG } from "./config.js";
 import {
   $, el, icon, avatar, toast, errorText, confirmDialog, promptDialog, alertDialog, openSheet, shareText, setBusy, setIcon,
@@ -17,7 +17,7 @@ import {
 } from "./push.js";
 import { refreshPresence } from "./presence.js";
 import { soundsOn, vibrationOn, ringtoneChoice, messageSoundChoice, previewSound, stopPreview } from "./sounds.js";
-import { privacyLink } from "./auth.js";
+import { privacyLink, googleReady, startGoogle } from "./auth.js";
 import { shareMyUsername, openChatWith } from "./contacts.js";
 import { chatHeadsOn, setChatHeads, isApk, tellApk } from "./chatheads.js";
 import { openSwitcher, savedAccounts, otherAccounts, logoutCurrent, accountGone } from "./accounts.js";
@@ -1001,6 +1001,8 @@ function linkedPage(box) {
   const identities = state.session?.user?.identities || [];
   const password = identities.some((i) => i.provider === "email") || isPasswordAccount();
   const google = identities.find((i) => i.provider === "google");
+  const googleLine = google ? (google.identity_data?.email || t("linkedOn"))
+    : googleReady() ? t("linkedGoogleNotLinked") : t("linkedGoogleOff");
   const method = (iconName, color, label, sub, on) =>
     el("div", { class: `srow static${on ? "" : " off"}`, "data-method": label },
       el("span", { class: "srow-icon", style: color ? { color } : null }, icon(iconName)),
@@ -1010,15 +1012,49 @@ function linkedPage(box) {
     el("p", { class: "hint" }, t("linkedIntro")),
     rows(
       method("key", "#f59e0b", t("linkedPassword"), password ? t("linkedPasswordSub", { username: state.me.username }) : t("linkedNotSet"), password),
-      method("google", "", "Google", google ? (google.identity_data?.email || t("linkedOn")) : CONFIG.GOOGLE_LOGIN ? t("linkedGoogleNotLinked") : t("linkedGoogleOff"), Boolean(google)),
-      CONFIG.GOOGLE_LOGIN && !google
-        ? row({ icon: "link", label: t("linkedGoogleLink"), onClick: linkGoogle, name: "link-google" })
+      method("google", "", "Google", googleLine, Boolean(google)),
+      googleReady() && !google
+        ? row({ icon: "link", label: t("linkedGoogleLink"), sub: t("linkedGoogleLinkSub"), onClick: linkGoogle, name: "link-google" })
+        : null,
+      // (only when there is another way in: nobody is locked out of their account)
+      google && identities.length > 1
+        ? row({ icon: "close", color: "#ef4444", label: t("linkedGoogleUnlink"), onClick: unlinkGoogle, name: "unlink-google" })
         : null,
     ),
+    // web 1.10.0: the linked Gmail + the password also logs in (EMAIL-LOGIN-PLAN.md)
+    google && password && google.identity_data?.email
+      ? el("p", { class: "hint", "data-hint": "email-login" }, t("linkedEmailLogin", { email: google.identity_data.email }))
+      : null,
     password ? rows(row({ icon: "key", color: "#2f7cf6", label: t("changePassword"), onClick: changePassword, name: "password" })) : null);
 }
 
+/** Google for this account too: Google's page, then back here (app.js says "linked"). */
 async function linkGoogle() {
+  // on the Myanmar bridge Google answers the app itself (its usual way back, supabase.co, is blocked)
+  if (usingBridge()) return startGoogle("link");
+  sessionStorage.setItem("linkingGoogle", "1");
   const { error } = await sb.auth.linkIdentity({ provider: "google", options: { redirectTo: location.origin + location.pathname } });
-  if (error) toast(errorText(error), 6000);
+  if (error) {
+    sessionStorage.setItem("linkingGoogle", "");
+    toast(errorText(error), 6000);
+  }
+}
+
+async function unlinkGoogle() {
+  const ok = await confirmDialog({ title: t("linkedGoogleUnlink"), text: t("linkedGoogleUnlinkConfirm"), ok: t("linkedGoogleUnlinkOk"), danger: true });
+  if (!ok) return;
+  try {
+    const { data, error } = await sb.auth.getUserIdentities();
+    if (error) throw error;
+    const google = data?.identities?.find((i) => i.provider === "google");
+    if (google) {
+      const { error: unlinkError } = await sb.auth.unlinkIdentity(google);
+      if (unlinkError) throw unlinkError;
+    }
+    await sb.auth.refreshSession();   // (the login now knows it has no Google any more)
+    toast(t("linkedGoogleUnlinked"));
+    refreshPage("linked");
+  } catch (error) {
+    toast(errorText(error), 6000);
+  }
 }

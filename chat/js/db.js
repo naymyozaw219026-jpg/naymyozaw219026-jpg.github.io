@@ -18,9 +18,20 @@ const IN_MYANMAR = (() => {
 if (CONFIG.BRIDGE_URL && IN_MYANMAR && localStorage.getItem("apiRoute") === null) localStorage.setItem("apiRoute", "bridge");
 const useBridge = Boolean(CONFIG.BRIDGE_URL) && localStorage.getItem("apiRoute") === "bridge";
 export const API_URL = useBridge ? CONFIG.BRIDGE_URL : CONFIG.SUPABASE_URL;
+export const usingBridge = () => useBridge;
 
 // The login is kept under the same name whichever way is used, so switching never logs anyone out.
 export const SESSION_KEY = `sb-${new URL(CONFIG.SUPABASE_URL || "https://x.invalid").hostname.split(".")[0]}-auth-token`;
+
+// Web 1.9.3 — back from Google on the bridge (auth.js startGoogle): Google put its answer in the
+// address (#state=…&id_token=…, or #state=…&error=…). It comes out at once, before anything else
+// reads the address (the Supabase client just below, the page router); auth.js finishGoogle() uses it.
+export const googleAnswer = (() => {
+  const params = new URLSearchParams(location.hash.slice(1));
+  if (!params.has("state") || !(params.has("id_token") || params.has("error"))) return null;
+  history.replaceState(null, "", location.pathname + location.search);
+  return { state: params.get("state"), token: params.get("id_token"), error: params.get("error") };
+})();
 
 export const sb = isConfigured
   ? window.supabase.createClient(API_URL, CONFIG.SUPABASE_KEY, {

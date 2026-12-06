@@ -43,6 +43,8 @@ You need a sign-up code from the app owner to create an account.</p>
     see it and find you by it, like by your username. You choose who can see your phone number (everyone, the people you
     have written to, or only you); people you block never see it. Your password is stored only as a secure hash by our
     login service. We use this to create your account and let your family find you by username or Chat ID.</li>
+  <li><b>Google sign-in</b> (only if you use it): the email address and name of your Google account, which Google
+    gives us when you log in with Google. We never see your Google password.</li>
   <li><b>Messages, photos and videos:</b> what you send in a chat, and whether it has been read. They are stored so the two
     people in the chat can read them. Photos and videos are deleted automatically after 30 days.</li>
   <li><b>Calls:</b> a call history (who called whom, when, how long, and missed calls). The sound and picture of a call go
@@ -81,8 +83,9 @@ pictures of new messages shown over other apps). You can turn any of these off i
 
 <h2>Sharing</h2>
 <p>We never sell your data or share it for advertising. We only use these services to run the app, and they process
-data only for that: Supabase (database, storage, login), GitHub Pages (hosts the app's files), your browser's
-notification service (for example Google, for Chrome), and a call relay service when one is needed.</p>
+data only for that: Supabase (database, storage, login), Google (only if you log in with Google), GitHub Pages (hosts the app's files), your browser's
+notification service (for example Google, for Chrome), a call relay service when one is needed, and Cloudflare (only on phones that
+cannot reach Supabase directly, for example in Myanmar: it passes the app's requests on to Supabase and keeps nothing).</p>
 
 <h2>Keeping and deleting your data</h2>
 <p>We keep your data while your account exists. Photos and videos are deleted after 30 days.</p>
@@ -117,6 +120,8 @@ the photos and videos you sent, your call history, your rating and notification 
     Password ကို login service က လုံခြုံတဲ့ hash အဖြစ်ပဲ သိမ်းပါတယ်။ အကောင့်ဖွင့်ဖို့နဲ့ မိသားစုက username (သို့) Chat ID နဲ့
     ရှာတွေ့ဖို့ သုံးပါတယ်။ ဖုန်းနံပါတ်ကို ဘယ်သူ မြင်ရမလဲ (လူတိုင်း / ကိုယ် စာပို့ဖူးသူ / ကိုယ်ပဲ) ကိုယ်တိုင် ရွေးလို့ရပြီး
     Block ထားသူကတော့ ဘယ်တော့မှ မမြင်ရပါ။</li>
+  <li><b>Google နဲ့ ဝင်ရင်</b> (သုံးမှ): Google က ပေးတဲ့ ခင်ဗျား Google အကောင့်ရဲ့ email နဲ့ နာမည်။ Google password ကို
+    ဘယ်တော့မှ မမြင်ရပါ။</li>
   <li><b>စာ၊ ဓာတ်ပုံ၊ ဗီဒီယို:</b> chat ထဲ ပို့တာတွေနဲ့ ဖတ်ပြီး/မဖတ်ရသေး။ Chat ထဲက လူနှစ်ယောက် ဖတ်လို့ရအောင် သိမ်းပါတယ်။
     ဓာတ်ပုံ/ဗီဒီယိုတွေကို ရက် ၃၀ ကြာရင် အလိုလို ဖျက်ပါတယ်။</li>
   <li><b>ဖုန်းခေါ်မှု:</b> ခေါ်ဆိုမှု မှတ်တမ်း (ဘယ်သူ ဘယ်သူ့ကို ဘယ်အချိန် ဘယ်လောက်ကြာ ခေါ်လဲ၊ လွတ်သွားတဲ့ call)။
@@ -152,8 +157,9 @@ QR ကုဒ် scan ဖတ်ဖို့လည်း camera ကို သု�
 
 <h2>မျှဝေခြင်း</h2>
 <p>Data ကို ဘယ်တော့မှ မရောင်းပါ၊ ကြော်ငြာအတွက် မမျှဝေပါ။ App အလုပ်လုပ်ဖို့ ဒီ service တွေကိုပဲ သုံးပါတယ်: Supabase
-(database၊ ဖိုင်၊ login)၊ GitHub Pages (app ဖိုင်တွေ တင်ထားတဲ့နေရာ)၊ browser ရဲ့ notification service (ဥပမာ Chrome အတွက်
-Google)၊ လိုအပ်ရင် call relay service။</p>
+(database၊ ဖိုင်၊ login)၊ Google (Google နဲ့ ဝင်မှ)၊ GitHub Pages (app ဖိုင်တွေ တင်ထားတဲ့နေရာ)၊ browser ရဲ့ notification service (ဥပမာ Chrome အတွက်
+Google)၊ လိုအပ်ရင် call relay service၊ Cloudflare (Supabase ကို တိုက်ရိုက် မရောက်နိုင်တဲ့ ဖုန်းတွေမှာပဲ — ဥပမာ မြန်မာ —
+app ရဲ့ request တွေကို Supabase ဆီ ဖြတ်ပို့ပေးရုံ၊ ဘာမှ မသိမ်း)။</p>
 
 <h2>သိမ်းထားချိန်နဲ့ ဖျက်ခြင်း</h2>
 <p>အကောင့်ရှိနေသရွေ့ သိမ်းထားပါတယ်။ ဓာတ်ပုံ/ဗီဒီယိုကို ရက် ၃၀ ကြာရင် ဖျက်ပါတယ်။</p>

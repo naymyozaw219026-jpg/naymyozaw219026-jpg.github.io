@@ -8,7 +8,11 @@ export const CONFIG = {
   SUPABASE_KEY: "sb_publishable_iRxBm3q5ffF3BfMgQyRQcA_-6LjaoRr",   // publishable key (public by design)
 
   // Show "Continue with Google" — switch on only after README step 6 (Google setup).
-  GOOGLE_LOGIN: false,
+  GOOGLE_LOGIN: true,   // web 1.9.3: offered once Supabase has Google switched on
+  // The Google Cloud "Web client" ID (public, not a secret — the secret stays in Supabase only).
+  // Phones on the Myanmar bridge need it: Google answers the app itself there (GOOGLE-LOGIN-PLAN.md §5).
+  // Empty: no Google login on the bridge (everywhere else it works without it).
+  GOOGLE_CLIENT_ID: "147238931812-ngt52e1gp3j2tq9djgvvgmrur9509ovv.apps.googleusercontent.com",
 
   // For notifications: the public half of the key pair in supabase/secrets.env (README step 8).
   VAPID_PUBLIC_KEY: "BML2b0DIo2yxGZxTGigz7Bf732Uhfdh0Z6ixOo2GJOV9-cdPXmcJawnkgymtCMhsf8I0PUhflZahzDOrpdsrpGQ",
@@ -21,7 +25,7 @@ export const CONFIG = {
   USERNAME_EMAIL_DOMAIN: "naymyozaw219026-jpg.github.io",
 
   APP_NAME: "Fita chat",
-  APP_VERSION: "1.9.2",
+  APP_VERSION: "1.10.0",
   // The download page (APK + install steps), linked from the login screen.
   DOWNLOAD_URL: "https://naymyozaw219026-jpg.github.io/fita/",
   // Full privacy policy (also given to Google Play), linked from the in-app privacy text.
