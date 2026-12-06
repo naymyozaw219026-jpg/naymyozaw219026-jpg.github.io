@@ -260,12 +260,21 @@ export function alertDialog({ title, text = "", ok = t("ok"), extra = null }) {
 }
 
 /** await promptDialog({ title, label, value, type }) -> text, or null when cancelled */
-export function promptDialog({ title, text = "", label = "", value = "", type = "text", ok = t("save"), maxlength = 200 }) {
-  const input = el("input", { type, value, maxlength, autocomplete: type === "password" ? "new-password" : "off" });
+/**
+ * mustType (web 1.10.2): a word that must be typed first (e.g. "DELETE", any case) — the red button
+ * stays off until then. Without it: a normal question with Save.
+ */
+export function promptDialog({ title, text = "", label = "", value = "", type = "text", ok = t("save"), maxlength = 200, mustType = "" }) {
+  const input = el("input", { type, value, maxlength, autocomplete: type === "password" ? "new-password" : "off",
+    autocapitalize: mustType ? "characters" : null, spellcheck: mustType ? "false" : null });
+  const matches = () => !mustType || input.value.trim().toUpperCase() === mustType.toUpperCase();
+  const submit = el("button", { class: mustType ? "btn danger-fill" : "btn primary", type: "submit" }, ok);
+  submit.disabled = !matches();
+  input.addEventListener("input", () => (submit.disabled = !matches()));
   const form = el("form", {
     onsubmit: (e) => {
       e.preventDefault();
-      closeDialog(input.value);
+      if (matches()) closeDialog(input.value);
     },
   },
   el("h2", {}, title),
@@ -273,7 +282,7 @@ export function promptDialog({ title, text = "", label = "", value = "", type = 
   el("label", { class: "field" }, label ? el("span", {}, label) : null, input),
   el("div", { class: "dialog-buttons" },
     el("button", { class: "btn", type: "button", onclick: () => closeDialog(null) }, t("cancel")),
-    el("button", { class: "btn primary", type: "submit" }, ok)));
+    submit));
   return openDialog([form], () => setTimeout(() => input.focus(), 50));
 }
 

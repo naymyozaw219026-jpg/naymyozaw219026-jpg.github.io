@@ -649,14 +649,16 @@ async function blockedPage(box) {
 async function deleteAccount() {
   const ok = await confirmDialog({ title: t("deleteAccount"), text: t("deleteAccountConfirm"), ok: t("continue"), danger: true });
   if (!ok) return;
+  // web 1.10.2: type DELETE (any case) — the red button works only then (it used to be the username)
   const typed = await promptDialog({
     title: t("deleteAccount"),
-    text: t("typeUsernameToDelete", { username: state.me.username }),
-    label: t("username"),
+    text: t("typeDeleteToDelete"),
+    label: "DELETE",
     ok: t("deleteForever"),
+    mustType: "DELETE",
+    maxlength: 20,
   });
-  if (typed === null) return;
-  if (typed.trim().toLowerCase() !== state.me.username) return toast(t("errUsernameMismatch"));
+  if (typed === null || typed.trim().toUpperCase() !== "DELETE") return;
   toast(t("deletingAccount"), 8000);
   try {
     // Remove my photos/videos and profile photos first (files are not removed with the account).
