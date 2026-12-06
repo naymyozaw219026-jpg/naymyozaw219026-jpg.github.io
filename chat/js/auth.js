@@ -27,7 +27,12 @@ export function initAuth() {
   $("#login-form").addEventListener("submit", login);
   $("#signup-form").addEventListener("submit", signup);
   $("#username-form").addEventListener("submit", completeProfile);
-  $("#btn-forgot").addEventListener("click", forgotPassword);
+  // web 1.10.1: "Forgot password?" → a code to the Gmail linked to the account; no Gmail → ask the app owner
+  initPasswordEyes($("#screen-reset"));
+  $("#btn-forgot").addEventListener("click", () => (location.hash = "#/reset"));
+  $("#reset-form").addEventListener("submit", resetSubmit);
+  $("#btn-reset-again").addEventListener("click", resetAgain);
+  $("#btn-reset-owner").addEventListener("click", forgotPassword);
   $("#signup-photo").addEventListener("click", () => pickPhoto());
   $$("[data-google-login]").forEach((button) => button.addEventListener("click", googleLogin));
   showGoogleButtons();
@@ -419,6 +424,94 @@ async function completeProfile(event) {
   } finally {
     setBusy(button, false);
   }
+}
+
+// --- forgot password: a 6-digit code to the Gmail linked to the account (web 1.10.1, PASSWORD-RESET-PLAN.md) ---
+
+let resetEmail = "";   // the Gmail a code was sent to (the second step); empty: the first step
+
+export function showReset() {
+  const form = $("#reset-form");
+  form.querySelector(".form-error").textContent = "";
+  const typed = $('#login-form [name="username"]').value.trim().toLowerCase();
+  if (!form.email.value && typed.includes("@")) form.email.value = typed;   // (the Gmail typed on the login page)
+  restoreRetryForm("reset-form");
+  setResetStep(Boolean(resetEmail));
+}
+
+function setResetStep(codeStep) {
+  const form = $("#reset-form");
+  const button = form.querySelector('[type="submit"]');
+  form.querySelector(".reset-code").hidden = !codeStep;
+  form.email.readOnly = codeStep;
+  button.dataset.i18n = codeStep ? "resetChange" : "resetSend";
+  button.textContent = t(button.dataset.i18n);
+  $("#btn-reset-again").hidden = !codeStep;
+  form.querySelector(".reset-sent").textContent = codeStep ? t("resetSent", { email: resetEmail }) : "";
+}
+
+/** Step 1: ask for a code (the same answer whether or not the Gmail has an account). Step 2: code + new password. */
+async function resetSubmit(event) {
+  event.preventDefault();
+  const form = event.target;
+  const fail = (message) => (form.querySelector(".form-error").textContent = message);
+  fail("");
+  const button = form.querySelector('[type="submit"]');
+  setBusy(button, true);
+  try {
+    if (!resetEmail) {
+      const email = form.email.value.trim().toLowerCase();
+      if (!EMAIL.test(email)) return fail(t("errEmail"));
+      const { error } = await sb.functions.invoke("password-reset", { body: { action: "send", email } });
+      if (error) return fail(await resetErrorText(error, form));
+      resetEmail = email;
+      setResetStep(true);
+      form.code.focus();
+      return;
+    }
+    const code = form.code.value.replace(/\D/g, "");
+    if (code.length !== 6) return fail(t("errResetCode"));
+    if (form.password.value.length < 6) return fail(t("errPassword"));
+    if (form.password.value !== form.password2.value) return fail(t("errPasswordMatch"));
+    const { data, error } = await sb.functions.invoke("password-reset", {
+      body: { action: "reset", email: resetEmail, code, password: form.password.value },
+    });
+    if (error) return fail(await resetErrorText(error, form));
+    resetEmail = "";
+    form.reset();
+    setResetStep(false);
+    toast(t("resetDone"), 6000);
+    // logged in with the new password at once (app.js opens the chats); other devices were logged out
+    const { error: sessionError } = await sb.auth.setSession(data.session);
+    if (sessionError) location.replace("#/login");
+  } catch (error) {
+    if (isNetworkError(error) && await tryOtherWay(form)) return;
+    fail(errorText(error));
+  } finally {
+    setBusy(button, false);
+  }
+}
+
+async function resetErrorText(error, form) {
+  let code = "";
+  try {
+    code = (await error.context?.json?.())?.error || "";
+  } catch {
+    // no answer from the function itself (network): below
+  }
+  if (code === "code") return t("errResetCode");
+  if (code === "too_many") return t("errTooManyTries");
+  if (code === "mail") return t("errResetMail");
+  const cause = error.context instanceof Error ? error.context : error;
+  if (!code && isNetworkError(cause) && await tryOtherWay(form)) return "";
+  return errorText(cause);
+}
+
+/** A new code (another Gmail, or the code did not come): back to the first step. */
+function resetAgain() {
+  resetEmail = "";
+  setResetStep(false);
+  $("#reset-form").email.focus();
 }
 
 // --- help texts ---

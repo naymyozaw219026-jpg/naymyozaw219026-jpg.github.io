@@ -233,6 +233,46 @@
     </section>
 
     <!-- Google accounts: pick a username -->
+    <!-- web 1.10.1: forgot password — a 6-digit code to the Gmail linked to the account (PASSWORD-RESET-PLAN.md) -->
+    <section id="screen-reset" class="screen auth-screen" hidden>
+      <header class="topbar plain">
+        <button class="icon-btn" type="button" data-back data-i18n-aria="back"><svg class="i"><use href="#i-back"/></svg></button>
+      </header>
+      <div class="auth-scroll">
+        <div class="auth-head small">
+          <h1 data-i18n="forgotTitle"></h1>
+          <p data-i18n="resetIntro"></p>
+        </div>
+        <form id="reset-form" class="auth-form" novalidate>
+          <label class="input-icon">
+            <svg class="i"><use href="#i-at"/></svg>
+            <input name="email" type="email" maxlength="254" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" data-i18n-placeholder="resetEmail" data-i18n-aria="resetEmail">
+          </label>
+          <div class="reset-code" hidden>
+            <p class="hint reset-sent" role="status"></p>
+            <label class="input-icon">
+              <svg class="i"><use href="#i-key"/></svg>
+              <input name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" data-i18n-placeholder="resetCode" data-i18n-aria="resetCode">
+            </label>
+            <label class="input-icon">
+              <svg class="i"><use href="#i-lock"/></svg>
+              <input name="password" type="password" autocomplete="new-password" data-i18n-placeholder="newPassword" data-i18n-aria="newPassword">
+              <button class="eye" type="button" data-i18n-aria="showPassword"><svg class="i"><use href="#i-eye-off"/></svg></button>
+            </label>
+            <label class="input-icon">
+              <svg class="i"><use href="#i-lock"/></svg>
+              <input name="password2" type="password" autocomplete="new-password" data-i18n-placeholder="confirmPassword" data-i18n-aria="confirmPassword">
+              <button class="eye" type="button" data-i18n-aria="showPassword"><svg class="i"><use href="#i-eye-off"/></svg></button>
+            </label>
+          </div>
+          <p class="form-error" role="alert"></p>
+          <button class="btn primary" type="submit" data-i18n="resetSend"></button>
+          <button class="link-btn center" type="button" id="btn-reset-again" data-i18n="resetAgain" hidden></button>
+          <button class="link-btn center" type="button" id="btn-reset-owner" data-i18n="resetNoGmail"></button>
+        </form>
+      </div>
+    </section>
+
     <section id="screen-username" class="screen auth-screen" hidden>
       <div class="auth-scroll">
         <div class="auth-head small">

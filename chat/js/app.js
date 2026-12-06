@@ -59,9 +59,10 @@ function route() {
     chat.closeChat();
     // a Chat ID link (QR code) opened before logging in: shown right after it (web 1.9.0)
     if (page === "id" && /^[1-9]\d{8}$/.test(arg || "")) sessionStorage.setItem("afterLogin", location.hash);
-    if (page !== "login" && page !== "signup") return go("#/login", { replace: true });
+    if (page !== "login" && page !== "signup" && page !== "reset") return go("#/login", { replace: true });
     show(page);
     if (page === "signup") auth.showSignup();
+    else if (page === "reset") auth.showReset();   // web 1.10.1: forgot password (a code to the Gmail)
     else auth.showLogin();
     return;
   }
@@ -71,7 +72,7 @@ function route() {
     auth.showUsernameScreen();
     return;
   }
-  if (page === "login" || page === "signup" || page === "username") return go("#/chats", { replace: true });
+  if (page === "login" || page === "signup" || page === "username" || page === "reset") return go("#/chats", { replace: true });
 
   if (page !== "chat") chat.closeChat();
   switch (page) {
