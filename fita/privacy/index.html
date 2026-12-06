@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Privacy policy - Fita chat</title>
 <link rel="icon" type="image/png" href="../icon.png">
-<!-- Published at https://naymyozaw219026-jpg.github.io/fita/privacy/ (deploy.ps1). Linked from Google Play. -->
+<!-- Published at https://naymyozaw219026-jpg.github.io/fita/privacy/ (deploy.ps1). Linked from Google Play.
+     The app shows the same text (Me › Privacy policy, web 1.9.0): it reads the <article data-policy-lang="…">
+     of its language — keep headings, paragraphs, lists, bold and links (anything else shows as plain text). -->
 <style>
   :root { color-scheme: light dark; }
   body { max-width: 680px; margin: 0 auto; padding: 32px 20px 56px; font: 16px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Myanmar", "Myanmar Text", "Pyidaungsu", sans-serif; }
@@ -28,8 +30,8 @@
 </header>
 <p class="lang"><a href="#en">English</a> <a href="#my">မြန်မာ</a></p>
 
-<article id="en" lang="en">
-<p>Last updated: November 27, 2026</p>
+<article id="en" lang="en" data-policy-lang="en">
+<p class="updated">Last updated: December 6, 2026</p>
 <p>This policy is for <b>Fita chat</b>, a private chat and call app for one family: the Android app and the web app at
 <a href="https://naymyozaw219026-jpg.github.io/chat/">https://naymyozaw219026-jpg.github.io/chat/</a>.
 You need a sign-up code from the app owner to create an account.</p>
@@ -37,25 +39,37 @@ You need a sign-up code from the app owner to create an account.</p>
 <h2>Information we collect and why</h2>
 <ul>
   <li><b>Account:</b> your username, display name, password, and, if you add them, your phone number and profile photo.
-    You choose who can see your phone number (everyone, the people you have written to, or only you); people you block never see it.
-    Your password is stored only as a secure hash by our login service. We use this to create your account and let your
-    family find you by username.</li>
+    Every account also gets a <b>Chat ID</b> (a 9-digit number made by the server, which never changes): other people can
+    see it and find you by it, like by your username. You choose who can see your phone number (everyone, the people you
+    have written to, or only you); people you block never see it. Your password is stored only as a secure hash by our
+    login service. We use this to create your account and let your family find you by username or Chat ID.</li>
   <li><b>Messages, photos and videos:</b> what you send in a chat, and whether it has been read. They are stored so the two
     people in the chat can read them. Photos and videos are deleted automatically after 30 days.</li>
   <li><b>Calls:</b> a call history (who called whom, when, how long, and missed calls). The sound and picture of a call go
     straight between the two phones, or through a relay server when a direct connection is not possible. Calls are
     <b>never recorded or stored</b>.</li>
-  <li><b>Online status:</b> when you were last online. You can hide it in Profile → Privacy &amp; Security.</li>
+  <li><b>Online status:</b> when you were last online. You can hide it in Settings → Show when I'm online.</li>
   <li><b>Notifications:</b> if you turn them on, a technical address from your browser's notification service, so we can
     send you notifications about new messages and calls.</li>
+  <li><b>Ratings:</b> if you rate the app (Me → Rate the app), your stars, your words (if you write any), your name and the
+    app version. Only the app owner sees them, to make the app better. You can change your rating; it is deleted with
+    your account.</li>
+  <li><b>Devices (logins):</b> for each place your account is logged in, the kind of device and its model (for example
+    "Android 15 · 24090RA29G"), the browser or app, and when it was last used. Only you see this list (Settings → Manage
+    devices), so you can log a device out. Our login service also notes the internet address (IP) of each login for
+    security; the app does not show it.</li>
   <li><b>Settings:</b> your language and privacy choices.</li>
 </ul>
+<p>If you keep more than one account on a phone (Me → Switch account), their logins are kept only on that phone.
+Your <b>QR code</b> holds only a link with your Chat ID and is made on your phone.</p>
 <p>We do <b>not</b> collect your location, your phone's contacts or your advertising ID. There are no ads, no analytics and
 no tracking.</p>
 
 <h2>Camera, microphone and notifications</h2>
 <p>The app asks for the camera and microphone only for calls and when you choose to take a photo or video, and for
-notifications only if you want them. You can turn these off in your phone's settings at any time.</p>
+notifications only if you want them. The camera is also used to scan a QR code — only while you scan; the picture is
+not saved or sent anywhere. On Android, the app asks to "display over other apps" only if you want chat heads (round
+pictures of new messages shown over other apps). You can turn any of these off in your phone's settings at any time.</p>
 
 <h2>Where your data is stored and who can see it</h2>
 <ul>
@@ -72,9 +86,9 @@ notification service (for example Google, for Chrome), and a call relay service 
 
 <h2>Keeping and deleting your data</h2>
 <p>We keep your data while your account exists. Photos and videos are deleted after 30 days.</p>
-<p>To delete your account, open the app and go to <b>Profile → Privacy &amp; Security → Delete account</b>. This
+<p>To delete your account, open the app and go to <b>Me → Security &amp; Privacy → Delete account</b>. This
 immediately and permanently deletes your account, profile and photo, your chats (also for the other person), messages,
-the photos and videos you sent, your call history and notification settings. If you can't open the app, see
+the photos and videos you sent, your call history, your rating and notification settings. If you can't open the app, see
 <a href="https://naymyozaw219026-jpg.github.io/fita/delete-account/">how to ask us to delete your account</a>.</p>
 
 <h2>Children</h2>
@@ -89,31 +103,43 @@ the photos and videos you sent, your call history and notification settings. If 
 
 <hr>
 
-<article id="my" lang="my">
-<h2 style="font-size:22px">Privacy policy (မြန်မာ)</h2>
-<p>နောက်ဆုံးပြင်ဆင်ချိန်: 2026 နိုဝင်ဘာ 27</p>
+<article id="my" lang="my" data-policy-lang="my">
+<h2 style="font-size:22px" data-app-skip>Privacy policy (မြန်မာ)</h2>
+<p class="updated">နောက်ဆုံးပြင်ဆင်ချိန်: 2026 ဒီဇင်ဘာ 6</p>
 <p>ဒီ policy က မိသားစုအတွက် chat နဲ့ ဖုန်းခေါ် app ဖြစ်တဲ့ <b>Fita chat</b> (Android app နဲ့
 <a href="https://naymyozaw219026-jpg.github.io/chat/">https://naymyozaw219026-jpg.github.io/chat/</a> web app) အတွက်ပါ။
 အကောင့်ဖွင့်ဖို့ app ပိုင်ရှင်ဆီက sign-up code လိုပါတယ်။</p>
 
 <h2>ဘာတွေ သိမ်းလဲ၊ ဘာကြောင့်လဲ</h2>
 <ul>
-  <li><b>အကောင့်:</b> username၊ နာမည်၊ password၊ ထည့်ရင် ဖုန်းနံပါတ်နဲ့ profile ဓာတ်ပုံ။ Password ကို login service က
-    လုံခြုံတဲ့ hash အဖြစ်ပဲ သိမ်းပါတယ်။ အကောင့်ဖွင့်ဖို့နဲ့ မိသားစုက username နဲ့ ရှာတွေ့ဖို့ သုံးပါတယ်။
-    ဖုန်းနံပါတ်ကို ဘယ်သူ မြင်ရမလဲ (လူတိုင်း / ကိုယ် စာပို့ဖူးသူ / ကိုယ်ပဲ) ကိုယ်တိုင် ရွေးလို့ရပြီး Block ထားသူကတော့ ဘယ်တော့မှ မမြင်ရပါ။</li>
+  <li><b>အကောင့်:</b> username၊ နာမည်၊ password၊ ထည့်ရင် ဖုန်းနံပါတ်နဲ့ profile ဓာတ်ပုံ။ အကောင့်တိုင်းမှာ server က ထုတ်ပေးတဲ့
+    <b>Chat ID</b> (ဂဏန်း ၉ လုံး၊ ဘယ်တော့မှ မပြောင်း) လည်း ရှိပါတယ် — တခြားသူတွေ မြင်ရပြီး username လိုပဲ အဲဒါနဲ့ ရှာလို့ရပါတယ်။
+    Password ကို login service က လုံခြုံတဲ့ hash အဖြစ်ပဲ သိမ်းပါတယ်။ အကောင့်ဖွင့်ဖို့နဲ့ မိသားစုက username (သို့) Chat ID နဲ့
+    ရှာတွေ့ဖို့ သုံးပါတယ်။ ဖုန်းနံပါတ်ကို ဘယ်သူ မြင်ရမလဲ (လူတိုင်း / ကိုယ် စာပို့ဖူးသူ / ကိုယ်ပဲ) ကိုယ်တိုင် ရွေးလို့ရပြီး
+    Block ထားသူကတော့ ဘယ်တော့မှ မမြင်ရပါ။</li>
   <li><b>စာ၊ ဓာတ်ပုံ၊ ဗီဒီယို:</b> chat ထဲ ပို့တာတွေနဲ့ ဖတ်ပြီး/မဖတ်ရသေး။ Chat ထဲက လူနှစ်ယောက် ဖတ်လို့ရအောင် သိမ်းပါတယ်။
     ဓာတ်ပုံ/ဗီဒီယိုတွေကို ရက် ၃၀ ကြာရင် အလိုလို ဖျက်ပါတယ်။</li>
   <li><b>ဖုန်းခေါ်မှု:</b> ခေါ်ဆိုမှု မှတ်တမ်း (ဘယ်သူ ဘယ်သူ့ကို ဘယ်အချိန် ဘယ်လောက်ကြာ ခေါ်လဲ၊ လွတ်သွားတဲ့ call)။
     အသံနဲ့ ရုပ်ပုံက ဖုန်းနှစ်လုံးကြား တိုက်ရိုက် (မရရင် relay server ကနေ) သွားပါတယ်။ Call တွေကို
     <b>ဘယ်တော့မှ အသံ/ဗီဒီယို မှတ်တမ်း မတင်ပါ</b>။</li>
-  <li><b>Online အခြေအနေ:</b> နောက်ဆုံး online ဖြစ်ခဲ့ချိန်။ Profile → Privacy &amp; Security မှာ ဖျောက်ထားလို့ရပါတယ်။</li>
+  <li><b>Online အခြေအနေ:</b> နောက်ဆုံး online ဖြစ်ခဲ့ချိန်။ Settings → Online ပြမယ် မှာ ဖျောက်ထားလို့ရပါတယ်။</li>
   <li><b>Notification:</b> ဖွင့်ထားရင် notification ပို့ဖို့ browser ရဲ့ notification service လိပ်စာ။</li>
+  <li><b>အမှတ်ပေးချက်:</b> App ကို အမှတ်ပေးရင် (ကျွန်ုပ် → App ကို အမှတ်ပေးမယ်) ကြယ်၊ ရေးတဲ့စာ (ရေးမှ)၊ နာမည်နဲ့ app version။
+    App ကို ပိုကောင်းအောင် app ပိုင်ရှင်ပဲ ကြည့်ပါတယ်။ ပြန်ပြင်လို့ရပြီး အကောင့်ဖျက်ရင် ပါ ပျက်ပါတယ်။</li>
+  <li><b>Device များ (login):</b> အကောင့် ဝင်ထားတဲ့ နေရာတိုင်းရဲ့ device အမျိုးအစားနဲ့ model (ဥပမာ "Android 15 · 24090RA29G")၊
+    browser (သို့) app နဲ့ နောက်ဆုံး သုံးခဲ့ချိန်။ ဒီစာရင်းကို ကိုယ်တိုင်ပဲ မြင်ရပြီး (Settings → Device များ စီမံမယ်) device
+    တစ်ခုခုကို ထွက်ခိုင်းလို့ရပါတယ်။ Login service က လုံခြုံရေးအတွက် login တိုင်းရဲ့ internet လိပ်စာ (IP) ကိုလည်း မှတ်ပါတယ် —
+    app မှာတော့ မပြပါ။</li>
   <li><b>Settings:</b> ဘာသာစကားနဲ့ privacy ရွေးချယ်မှုများ။</li>
 </ul>
+<p>ဖုန်းတစ်လုံးမှာ အကောင့် တစ်ခုထက်ပို ထားရင် (ကျွန်ုပ် → အကောင့် ပြောင်းမယ်) သူတို့ရဲ့ login ကို အဲဒီ ဖုန်းထဲမှာပဲ သိမ်းပါတယ်။
+ကိုယ့် <b>QR ကုဒ်</b> ထဲမှာ Chat ID ပါတဲ့ link တစ်ခုပဲ ပါပြီး ဖုန်းထဲမှာပဲ ဆွဲပါတယ်။</p>
 <p>တည်နေရာ၊ ဖုန်းထဲက contact တွေ၊ advertising ID ကို <b>မသိမ်းပါ</b>။ ကြော်ငြာ၊ analytics၊ tracking မရှိပါ။</p>
 
 <h2>Camera၊ mic၊ notification</h2>
 <p>Camera နဲ့ mic ကို ဖုန်းခေါ်တဲ့အခါနဲ့ ဓာတ်ပုံ/ဗီဒီယို ရိုက်ချင်တဲ့အခါပဲ တောင်းပါတယ်။ Notification ကို လိုချင်မှ တောင်းပါတယ်။
+QR ကုဒ် scan ဖတ်ဖို့လည်း camera ကို သုံးပါတယ် — scan ဖတ်နေချိန်ပဲ သုံးပြီး ပုံ မသိမ်း၊ ဘယ်ကိုမှ မပို့ပါ။ Android မှာ chat heads
+(message အသစ်ရဲ့ ပုံအဝိုင်းကို တခြား app တွေပေါ်မှာ ပြတာ) လိုချင်မှ "အခြား app တွေပေါ်မှာ ပြခွင့်" တောင်းပါတယ်။
 ဖုန်းရဲ့ Settings မှာ အချိန်မရွေး ပိတ်လို့ရပါတယ်။</p>
 
 <h2>Data ဘယ်မှာ သိမ်းလဲ၊ ဘယ်သူ မြင်လဲ</h2>
@@ -131,9 +157,9 @@ Google)၊ လိုအပ်ရင် call relay service။</p>
 
 <h2>သိမ်းထားချိန်နဲ့ ဖျက်ခြင်း</h2>
 <p>အကောင့်ရှိနေသရွေ့ သိမ်းထားပါတယ်။ ဓာတ်ပုံ/ဗီဒီယိုကို ရက် ၃၀ ကြာရင် ဖျက်ပါတယ်။</p>
-<p>အကောင့်ဖျက်ရန်: app ထဲမှာ <b>Profile → Privacy &amp; Security → အကောင့် ဖျက်မယ်</b>။ အကောင့်၊ profile နဲ့ ဓာတ်ပုံ၊
-chat တွေ (တစ်ဖက်လူဆီကပါ)၊ စာတွေ၊ ကိုယ်ပို့ထားတဲ့ ဓာတ်ပုံ/ဗီဒီယို၊ call မှတ်တမ်းနဲ့ notification setting တွေ ချက်ချင်း
-အပြီးတိုင် ပျက်ပါတယ်။ App ဖွင့်လို့ မရရင်
+<p>အကောင့်ဖျက်ရန်: app ထဲမှာ <b>ကျွန်ုပ် → လုံခြုံရေး နဲ့ Privacy → အကောင့် ဖျက်မယ်</b>။ အကောင့်၊ profile နဲ့ ဓာတ်ပုံ၊
+chat တွေ (တစ်ဖက်လူဆီကပါ)၊ စာတွေ၊ ကိုယ်ပို့ထားတဲ့ ဓာတ်ပုံ/ဗီဒီယို၊ call မှတ်တမ်း၊ အမှတ်ပေးချက်နဲ့ notification setting တွေ
+ချက်ချင်း အပြီးတိုင် ပျက်ပါတယ်။ App ဖွင့်လို့ မရရင်
 <a href="https://naymyozaw219026-jpg.github.io/fita/delete-account/">ဖျက်ပေးဖို့ တောင်းနည်း</a> ကို ကြည့်ပါ။</p>
 
 <h2>ကလေးများ</h2>

@@ -5,6 +5,7 @@ import { $, $$, el, errorText, initPasswordEyes, alertDialog, setBusy, toast, is
 import { t } from "./i18n.js";
 import { uploadAvatar } from "./media.js";
 import { canInstall, installApp, isStandalone } from "./push.js";
+import { renderLoginAccounts } from "./accounts.js";
 
 const USERNAME = /^[a-z0-9_]{3,20}$/;
 const PHONE = /^[0-9+() -]{0,20}$/;
@@ -30,7 +31,8 @@ export function initAuth() {
   $$("[data-google-login]").forEach((button) => button.addEventListener("click", googleLogin));
   $$(".google-area").forEach((area) => (area.hidden = !CONFIG.GOOGLE_LOGIN));
   $$("[data-show-privacy]").forEach((button) => button.addEventListener("click", showPrivacy));
-  $$("[data-logout]").forEach((button) => button.addEventListener("click", () => sb.auth.signOut()));
+  // (only on this phone — web 1.9.0; other devices stay logged in)
+  $$("[data-logout]").forEach((button) => button.addEventListener("click", () => sb.auth.signOut({ scope: "local" })));
   initInstallLink();
 }
 
@@ -74,6 +76,7 @@ function askForCode(form) {
 export function showLogin() {
   $("#login-form .form-error").textContent = "";
   restoreRetryForm("login-form");
+  renderLoginAccounts($("#login-accounts"));   // web 1.9.0: back to an account saved on this phone
 }
 
 export function showSignup() {

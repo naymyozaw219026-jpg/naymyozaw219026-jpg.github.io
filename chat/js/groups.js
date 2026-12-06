@@ -2,7 +2,7 @@
 // mute, leave), adding people, who is who in a group chat, "seen by", and the lines like
 // "Mom added Ko Ko". Rules live in the database (supabase/schema.sql section 13): anyone in a
 // group may add people; only admins remove people or name admins.
-import { sb, state, rpc } from "./db.js";
+import { sb, state, rpc, findPeople } from "./db.js";
 import { $, el, icon, avatar, errorText, toast, openSheet, confirmDialog, promptDialog, debounce, setBusy } from "./ui.js";
 import { t } from "./i18n.js";
 import { getConversations, getConversation, loadChats } from "./chats.js";
@@ -195,22 +195,19 @@ export async function showPicker(mode, groupId = null) {
   if (mode === "new") setTimeout(() => $("#new-group-name").focus(), 80);
 }
 
-/** My people (from my chats) plus anyone found by username. */
+/** My people (from my chats) plus anyone found by username or Chat ID (web 1.9.0). */
 async function renderPicker() {
   if (!picker) return;
-  const query = $("#pick-search").value.trim().toLowerCase().replace(/^@/, "");
+  const typed = $("#pick-search").value;
+  const query = typed.trim().toLowerCase().replace(/^@/, "");
   const seq = ++pickSeq;
   const known = getConversations().filter((c) => !isGroup(c) && !c.i_blocked)
     .map((c) => ({ id: c.other_id, name: c.other_display_name, url: c.other_avatar_url, username: c.other_username }));
   let list = known.filter((p) => !query || p.name.toLowerCase().includes(query) || p.username.includes(query));
-  const handle = query.replace(/[^a-z0-9_]/g, "");
-  if (handle.length >= 2) {
-    const { data } = await sb.from("profiles").select("id, username, display_name, avatar_url")
-      .ilike("username", `${handle}%`).neq("id", state.me.id).not("username", "is", null).order("username").limit(20);
-    if (seq !== pickSeq) return;
-    for (const p of data || []) {
-      if (!list.some((x) => x.id === p.id)) list.push({ id: p.id, name: p.display_name, url: p.avatar_url, username: p.username });
-    }
+  const found = await findPeople(typed).catch(() => null);
+  if (seq !== pickSeq) return;
+  for (const p of found || []) {
+    if (!list.some((x) => x.id === p.id)) list.push({ id: p.id, name: p.display_name, url: p.avatar_url, username: p.username });
   }
   list.sort((a, b) => a.name.localeCompare(b.name));
   $("#pick-chosen").replaceChildren(...[...picker.chosen.values()].map((p) =>

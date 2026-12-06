@@ -226,6 +226,11 @@ export function notifyCallEnded(callId) {
   invokeQuietly({ type: "call_end", call_id: callId });
 }
 
+/** I just gave the app ⭐ (or changed them — web 1.9.0): the app owner's phone is told. */
+export function notifyRating() {
+  invokeQuietly({ type: "rating" });
+}
+
 /** I just reported something (web 1.6.3): the app owner's phone is told. */
 export function notifyReport(reportId) {
   invokeQuietly({ type: "report", report_id: reportId });

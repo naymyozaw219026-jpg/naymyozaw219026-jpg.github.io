@@ -15,6 +15,8 @@ import * as calls from "./calls.js";
 import * as profile from "./profile.js";
 import * as push from "./push.js";
 import * as groups from "./groups.js";
+import * as qr from "./qr.js";
+import * as accounts from "./accounts.js";
 import { startRealtime, stopRealtime, onChange, onReconnect } from "./realtime.js";
 import { startPresence, stopPresence } from "./presence.js";
 import { initStories, startStories, stopStories } from "./stories.js";
@@ -25,6 +27,7 @@ import { watchForUpdates } from "./update.js";
 import { initNetwork, onBackOnline } from "./network.js";
 import { initViewport } from "./viewport.js";
 import { askOnFirstEntry } from "./permissions.js";
+import { labelThisDevice } from "./devices.js";
 
 const TABS = ["chats", "calls", "contacts", "profile"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -54,6 +57,8 @@ function route() {
 
   if (!state.session) {
     chat.closeChat();
+    // a Chat ID link (QR code) opened before logging in: shown right after it (web 1.9.0)
+    if (page === "id" && /^[1-9]\d{8}$/.test(arg || "")) sessionStorage.setItem("afterLogin", location.hash);
     if (page !== "login" && page !== "signup") return go("#/login", { replace: true });
     show(page);
     if (page === "signup") auth.showSignup();
@@ -118,6 +123,14 @@ function route() {
       show("settings");
       profile.showSettingsPage(arg || "general");
       break;
+    case "qr":   // web 1.9.0: #/qr (my code) or #/qr/scan
+      show("qr");
+      qr.showQr(arg);
+      break;
+    case "id":   // web 1.9.0: #/id/<Chat ID> — someone found by a QR code or a shared link
+      show("user");
+      contacts.showPersonByChatId(arg);
+      break;
     case "call":   // from a call notification: #/call/<id>[/answer|/decline]
       go("#/chats", { replace: true });
       if (UUID.test(arg)) calls.openFromLink(arg, arg2);
@@ -152,6 +165,12 @@ async function setSession(session) {
   }
   // opened from a call notification: the call (and its own camera question) comes first
   const fromCall = location.hash.startsWith("#/call/");
+  accounts.remember();   // web 1.9.0: this account is in the list of accounts on this phone
+  const next = sessionStorage.getItem("afterLogin");
+  if (next) {
+    sessionStorage.removeItem("afterLogin");
+    history.replaceState(null, "", next);   // (route() below shows it)
+  }
   startServices();
   route();
   showIntro();
@@ -209,6 +228,7 @@ function startServices() {
   calls.startCallService();
   push.onLogin();
   setTimeout(() => cleanupExpiredMedia().catch(() => {}), 10000);
+  setTimeout(() => labelThisDevice(), 4000);   // web 1.9.0: this login's name in Settings › Manage devices
 }
 
 function stopServices() {
@@ -276,6 +296,8 @@ async function boot() {
   calls.initCalls();
   profile.initProfile();
   groups.initGroups();
+  qr.initQr();
+  accounts.initAccounts();
   initStories();
   initChatHeads();
 

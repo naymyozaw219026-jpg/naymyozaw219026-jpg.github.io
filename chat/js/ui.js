@@ -104,6 +104,9 @@ export function avatar(person, size = "", online = false) {
   return box;
 }
 
+/** A Chat ID as people read it out: "482913756" -> "482 913 756" (web 1.8.0). */
+export const formatChatId = (id) => String(id || "").replace(/^(\d{3})(\d{3})(\d{3})$/, "$1 $2 $3");
+
 /** The shape avatar() wants, from a profile row or a my_conversations() row. */
 export function personOf(row, prefix = "") {
   return {

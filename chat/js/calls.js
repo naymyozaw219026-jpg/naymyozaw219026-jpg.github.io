@@ -1,7 +1,7 @@
 // Voice and video calls (WebRTC). The database keeps the call's state (calls) and passes the
 // connection details between the phones (call_signals); audio/video then flow phone-to-phone,
 // or through the TURN relay when a direct connection is impossible.
-import { sb, state, rpc, API_URL, apiUrl } from "./db.js";
+import { sb, state, rpc, API_URL, apiUrl, findPeople } from "./db.js";
 import { CONFIG } from "./config.js";
 import { $, el, icon, avatar, personOf, toast, errorText, formatDuration, setIcon, trackOverlay, untrackOverlay, retrackOverlay, confirmDialog, alertDialog, resetZoom } from "./ui.js";
 import { measureViewport } from "./viewport.js";
@@ -2561,19 +2561,17 @@ async function showAddPeople() {
     listBox.replaceChildren(...(shown.length ? shown.map(row) : [el("p", { class: "add-people-empty" }, t(found ? "noResults" : "addPeopleNone"))]));
   };
 
-  // search anyone by username (like "New chat")
+  // search anyone by username or Chat ID (like "New chat" — web 1.9.0)
   let searchSeq = 0;
   const search = el("input", {
     class: "add-people-search", type: "search", autocomplete: "off", autocapitalize: "none", spellcheck: "false",
     placeholder: t("addPeopleSearch"), "aria-label": t("addPeopleSearch"),
     oninput: async () => {
-      const query = search.value.trim().toLowerCase().replace(/^@/, "").replace(/[^a-z0-9_]/g, "");
       const seq = ++searchSeq;
-      if (query.length < 2) return render();
-      const { data } = await sb.from("profiles").select("id, username, display_name, avatar_url")
-        .ilike("username", `${query}%`).neq("id", state.me.id).not("username", "is", null).order("username").limit(20);
+      const data = await findPeople(search.value).catch(() => []);
       if (seq !== searchSeq) return;
-      const found = (data || []).map((p) => ({ ...personOf(p), username: p.username }));
+      if (!data) return render();   // (less than 2 letters)
+      const found = data.map((p) => ({ ...personOf(p), username: p.username }));
       found.forEach(keep);
       render(found.map((p) => people.get(p.id)));
     },

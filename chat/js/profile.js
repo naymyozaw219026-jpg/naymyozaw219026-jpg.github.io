@@ -7,18 +7,21 @@ import { sb, state, rpc } from "./db.js";
 import { CONFIG } from "./config.js";
 import {
   $, el, icon, avatar, toast, errorText, confirmDialog, promptDialog, alertDialog, openSheet, shareText, setBusy, setIcon,
+  formatChatId, formatListTime,
 } from "./ui.js";
 import { t, getLang, setLang } from "./i18n.js";
 import { uploadAvatar, removeOldAvatars, removeMediaFiles, clearUrlCache } from "./media.js";
 import {
   pushState, enablePush, disablePush, installApp, canInstall, isStandalone, isIos, onLogout,
-  sendTestNotification, checkForUpdate,
+  sendTestNotification, checkForUpdate, notifyRating,
 } from "./push.js";
 import { refreshPresence } from "./presence.js";
 import { soundsOn, vibrationOn, ringtoneChoice, messageSoundChoice, previewSound, stopPreview } from "./sounds.js";
-import { showPrivacy, privacyLink } from "./auth.js";
+import { privacyLink } from "./auth.js";
 import { shareMyUsername, openChatWith } from "./contacts.js";
 import { chatHeadsOn, setChatHeads, isApk, tellApk } from "./chatheads.js";
+import { openSwitcher, savedAccounts, otherAccounts, logoutCurrent, accountGone } from "./accounts.js";
+import { describeDevice } from "./devices.js";
 
 const PHONE = /^[0-9+() -]{0,20}$/;
 let currentPage = "";
@@ -53,9 +56,6 @@ export function initProfile() {
 const isPasswordAccount = () => (state.session?.user?.app_metadata?.provider || "email") === "email";
 const meAsPerson = () => ({ id: state.me.id, name: state.me.display_name, url: state.me.avatar_url });
 const go = (page) => () => (location.hash = `#/settings/${page}`);
-
-/** "482913756" -> "482 913 756" (easier to read out). */
-export const formatChatId = (id) => String(id || "").replace(/^(\d{3})(\d{3})(\d{3})$/, "$1 $2 $3");
 
 async function copyChatId() {
   const id = state.me?.chat_id;
@@ -141,19 +141,31 @@ export function showProfile() {
   chatId.replaceChildren(`${t("chatId")}: ${formatChatId(me.chat_id)}`, icon("copy"));
   chatId.setAttribute("aria-label", t("copyChatId"));
   $("#profile-sub").textContent = me.username ? `@${me.username}` : "";
+  forThisAccount();
+  const accounts = savedAccounts().length;
   $("#profile-menu").replaceChildren(
+    // web 1.9.0 (ME-PAGE-B-PLAN.md): another account on this phone, without the password
+    rows(row({ icon: "swap", label: t("switchAccount"), value: accounts > 1 ? t("accountsCount", { n: accounts }) : "", onClick: openSwitcher, name: "switch-account" })),
     rows(
       row({ icon: "gear", label: t("settings"), onClick: go("general"), name: "settings" }),
       row({ icon: "shield", label: t("privacySecurity"), onClick: go("privacy"), name: "privacy" }),
     ),
     rows(
       row({ icon: "help", label: t("helpFeedback"), onClick: go("help"), name: "help" }),
+      row({ icon: "lock", color: "#16a34a", label: t("privacyPolicy"), onClick: go("policy"), name: "policy" }),
+      row({ icon: "star", color: "#f59e0b", label: t("rateApp"), value: starsText(myRating?.stars), onClick: go("rate"), name: "rate" }),
       row({ icon: "info", label: t("aboutApp"), value: CONFIG.APP_VERSION, onClick: go("about"), name: "about" }),
     ),
     el("button", { class: "me-logout", type: "button", onclick: logout }, icon("logout"), t("logout")),
   );
   updateThemeButton();
+  // my stars on the ⭐ row, once known
+  if (myRating === undefined) {
+    loadMyRating().then(() => !$("#screen-profile").hidden && showProfile(), () => {});
+  }
 }
+
+const starsText = (n) => (n ? "★".repeat(n) + "☆".repeat(5 - n) : "");
 
 function changePhoto() {
   openSheet({
@@ -197,11 +209,21 @@ async function removeAvatar() {
   if (!$("#screen-settings").hidden) showSettingsPage(currentPage || "account");
 }
 
+/**
+ * Log out: only this account and only on this phone (web 1.9.0 — before, every device of the account
+ * was logged out). Another account saved on this phone opens instead, if there is one.
+ */
 export async function logout() {
-  const ok = await confirmDialog({ title: t("logout"), text: t("logoutConfirm"), ok: t("logout"), danger: true });
+  const next = otherAccounts()[0];
+  const ok = await confirmDialog({
+    title: t("logout"),
+    text: next ? t("logoutConfirmNext", { name: next.display_name }) : t("logoutConfirm"),
+    ok: t("logout"),
+    danger: true,
+  });
   if (!ok) return;
-  await onLogout();
-  await sb.auth.signOut();
+  await onLogout();   // this phone's notifications stop for this account
+  await logoutCurrent();
 }
 
 // ---------------------------------------------------------------------
@@ -219,6 +241,12 @@ const PAGES = {
   data: ["dataUsage", dataPage],
   appearance: ["languageTheme", appearancePage],
   about: ["aboutApp", aboutPage],
+  // web 1.9.0 (ME-PAGE-B-PLAN.md)
+  policy: ["privacyPolicy", policyPage],
+  rate: ["rateApp", ratePage],
+  ratings: ["ratingsTitle", ratingsPage],
+  devices: ["manageDevices", devicesPage],
+  linked: ["linkedAccounts", linkedPage],
 };
 
 export function showSettingsPage(page) {
@@ -325,6 +353,12 @@ function generalPage(box) {
       icon: "online", color: "#22c55e", label: t("showOnline"), sub: t("showOnlineSub"), name: "online",
       toggle: { checked: me.show_online, onChange: setShowOnline },
     })),
+    // web 1.9.0: where this account is logged in, and how one can log in to it
+    groupTitle(t("deviceGroup")),
+    rows(
+      row({ icon: "devices", color: "#0ea5e9", label: t("manageDevices"), sub: t("manageDevicesSub"), onClick: go("devices"), name: "devices" }),
+      row({ icon: "link", color: "#64748b", label: t("linkedAccounts"), value: t("linkedValue"), onClick: go("linked"), name: "linked" }),
+    ),
     !isStandalone() && canInstall()
       ? rows(row({ icon: "install", label: t("installApp"), sub: t("installAppSub"), onClick: installApp, name: "install" }))
       : null,
@@ -551,7 +585,7 @@ async function privacyPage(box) {
     ),
     card(t("yourData"),
       el("div", { class: "prose" }, el("p", {}, t("dataStoredNote", { days: CONFIG.MEDIA_KEEP_DAYS }))),
-      el("button", { class: "btn", type: "button", onclick: showPrivacy, style: { marginTop: "12px" } }, icon("info"), t("privacyTitle"))),
+      el("button", { class: "btn", type: "button", onclick: go("policy"), style: { marginTop: "12px" } }, icon("lock"), t("privacyPolicy"))),
     card(t("dangerZone"),
       el("button", { class: "btn danger", type: "button", onclick: deleteAccount }, icon("delete"), t("deleteAccount")),
       el("p", { class: "note" }, t("deleteAccountNote"))),
@@ -630,9 +664,11 @@ async function deleteAccount() {
     await removeMediaFiles((data || []).flatMap((m) => [m.media_path, m.meta?.poster_path])).catch(() => {});
     await removeOldAvatars(state.me.id).catch(() => {});
     await onLogout();
+    const id = state.me.id;
     await rpc("delete_my_account");
-    await sb.auth.signOut();
     toast(t("accountDeleted"), 6000);
+    if (await accountGone(id)) return;   // web 1.9.0: another account saved on this phone opens
+    await sb.auth.signOut({ scope: "local" });
   } catch (error) {
     toast(errorText(error), 6000);
   }
@@ -737,11 +773,252 @@ function aboutPage(box) {
         ? el("button", { class: "btn primary", type: "button", onclick: installApp, style: { marginTop: "12px" } }, icon("install"), t("installApp"))
         : null),
     card(t("privacyTitle"),
-      el("div", { class: "prose" }, el("p", {}, t("privacyText", { days: CONFIG.MEDIA_KEEP_DAYS })), privacyLink()),
+      el("div", { class: "prose" }, el("p", {}, t("privacyText", { days: CONFIG.MEDIA_KEEP_DAYS }))),
+      el("button", { class: "btn", type: "button", onclick: go("policy"), style: { marginTop: "12px" } }, icon("lock"), t("privacyPolicy")),
       // web 1.6.3: terms of use (what is not allowed, reports, blocking)
       el("a", { class: "btn", href: CONFIG.TERMS_URL, target: "_blank", rel: "noopener", style: { marginTop: "12px" } }, icon("flag"), t("termsOfUse"))),
     card("",
       el("button", { class: "btn", type: "button", onclick: checkForUpdate }, icon("download"), t("checkUpdates")),
       el("button", { class: "btn", type: "button", onclick: () => shareText(location.origin + location.pathname, t("linkCopied")) }, icon("share"), t("shareApp"))),
   );
+}
+
+// ---------------------------------------------------------------------
+// Web 1.9.0 (ME-PAGE-B-PLAN.md): Privacy policy, ⭐ rating, devices, linked accounts
+// ---------------------------------------------------------------------
+
+let cacheFor = "";        // the account the two answers below belong to
+let myRating;             // undefined = not asked yet; null = none given
+let owner;                // undefined = not asked yet; true when I am the app owner (app_admins)
+
+/** Another account (switched, or logged in after a log out): nothing remembered from the last one. */
+function forThisAccount() {
+  if (state.me?.id === cacheFor) return;
+  cacheFor = state.me?.id || "";
+  myRating = undefined;
+  owner = undefined;
+}
+
+async function loadMyRating() {
+  forThisAccount();
+  const { data, error } = await sb.from("app_ratings").select("stars, comment").eq("user_id", state.me.id).maybeSingle();
+  myRating = error ? null : data || null;   // (a database before 1.9.0: no ⭐ yet)
+  return myRating;
+}
+
+async function isOwner() {
+  forThisAccount();
+  if (owner === undefined) owner = Boolean(await rpc("is_app_admin").catch(() => false));
+  return owner;
+}
+
+// --- Privacy policy: the website's page (the one given to Google Play), here in the app's language ---
+
+async function policyPage(box) {
+  const wait = el("p", { class: "hint center" }, t("pleaseWait"));
+  box.append(wait);
+  try {
+    const response = await fetch(CONFIG.PRIVACY_URL, { cache: "no-cache" });
+    if (!response.ok) throw new Error(String(response.status));
+    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    const part = doc.querySelector(`[data-policy-lang="${getLang()}"]`) || doc.querySelector("[data-policy-lang]");
+    if (!part) throw new Error("no policy");
+    wait.replaceWith(el("article", { class: "policy" }, ...policyNodes(part.childNodes)));
+  } catch {
+    // no internet (and not kept yet): the short version
+    wait.replaceWith(card("",
+      el("div", { class: "prose" }, el("p", {}, t("privacyText", { days: CONFIG.MEDIA_KEEP_DAYS }))),
+      privacyLink()));
+  }
+}
+
+/** Only text, headings, paragraphs, lists, bold and links (web / email) from the policy page. */
+function policyNodes(nodes) {
+  const out = [];
+  for (const node of nodes) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      out.push(node.textContent);
+      continue;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE || node.hasAttribute("data-app-skip")) continue;
+    const tag = node.tagName.toLowerCase();
+    const inside = policyNodes(node.childNodes);
+    if (tag === "a") {
+      const href = node.getAttribute("href") || "";
+      out.push(/^(https?:|mailto:)/i.test(href) ? el("a", { href, target: "_blank", rel: "noopener" }, ...inside) : inside);
+    } else if (tag === "h1" || tag === "h2" || tag === "h3") {
+      out.push(el(tag === "h1" ? "h2" : "h3", {}, ...inside));
+    } else if (["p", "ul", "ol", "li", "b", "strong", "em", "br"].includes(tag)) {
+      out.push(el(tag, { class: node.classList.contains("updated") ? "updated" : null }, ...inside));
+    } else {
+      out.push(inside);   // anything else: just what is written in it
+    }
+  }
+  return out;
+}
+
+// --- ⭐ Rate the app (everyone) / the ratings (the app owner) ---
+
+const RATE_WORDS = ["rate1", "rate2", "rate3", "rate4", "rate5"];
+const starsLine = (n) => el("span", { class: "stars-line", role: "img", "aria-label": t("rateStars", { n }) },
+  ...[1, 2, 3, 4, 5].map((i) => icon("star", i <= n ? "on" : "")));
+
+async function ratePage(box) {
+  const mine = myRating === undefined ? await loadMyRating().catch(() => null) : myRating;
+  let stars = mine?.stars || 0;
+  const word = el("p", { class: "rate-word" });
+  const comment = el("textarea", { class: "rate-comment", maxlength: 500, rows: 4, placeholder: t("rateCommentHint"), "aria-label": t("rateCommentHint") });
+  comment.value = mine?.comment || "";
+  const send = el("button", { class: "btn primary", type: "button", "data-action": "send" }, t(mine ? "rateUpdate" : "rateSend"));
+  send.disabled = !stars;
+  const starButtons = [1, 2, 3, 4, 5].map((n) =>
+    el("button", { class: "rate-star", type: "button", "data-stars": n, "aria-label": t("rateStars", { n }), onclick: () => choose(n) }, icon("star")));
+  function choose(n) {
+    stars = n;
+    starButtons.forEach((button, i) => {
+      button.classList.toggle("on", i < n);
+      button.setAttribute("aria-pressed", i < n ? "true" : "false");
+    });
+    word.textContent = t(RATE_WORDS[n - 1]);
+    send.disabled = false;
+  }
+  send.addEventListener("click", async () => {
+    if (!stars) return;
+    setBusy(send, true);
+    try {
+      await rpc("rate_app", { p_stars: stars, p_comment: comment.value, p_version: CONFIG.APP_VERSION });
+      myRating = { stars, comment: comment.value.trim() || null };
+      notifyRating();   // the app owner's phone is told
+      toast(t("rateThanks"));
+      send.dataset.label = t("rateUpdate");
+    } catch (error) {
+      toast(errorText(error));
+    } finally {
+      setBusy(send, false);
+    }
+  });
+  box.append(card("",
+    el("div", { class: "rate-card" },
+      el("img", { class: "rate-logo", src: "icons/icon-192.png", alt: "" }),
+      el("h2", {}, t("rateQuestion")),
+      el("div", { class: "rate-stars", role: "group", "aria-label": t("rateApp") }, ...starButtons),
+      word, comment, send,
+      el("p", { class: "note" }, t("rateWhoSees")))));
+  if (stars) choose(stars);
+  if (await isOwner()) {
+    box.append(rows(row({ icon: "star", color: "#f59e0b", label: t("ratingsTitle"), sub: t("ratingsOwnerSub"), onClick: go("ratings"), name: "ratings" })));
+  }
+}
+
+async function ratingsPage(box) {
+  if (!(await isOwner())) {
+    box.append(el("p", { class: "hint center" }, t("ratingsOwnerOnly")));
+    return;
+  }
+  const { data, error } = await sb.from("app_ratings")
+    .select("user_id, stars, comment, app_version, updated_at, person:profiles(id, display_name, avatar_url)")
+    .order("updated_at", { ascending: false });
+  if (error) {
+    box.append(el("p", { class: "hint" }, errorText(error)));
+    return;
+  }
+  const list = data || [];
+  const average = list.length ? list.reduce((sum, r) => sum + r.stars, 0) / list.length : 0;
+  const counts = [5, 4, 3, 2, 1].map((n) => [n, list.filter((r) => r.stars === n).length]);
+  const most = Math.max(1, ...counts.map(([, c]) => c));
+  box.append(
+    el("p", { class: "owner-badge" }, t("ratingsOwnerBadge")),
+    el("div", { class: "card ratings-summary" },
+      el("div", { class: "ratings-average" },
+        el("b", {}, list.length ? average.toFixed(1) : "–"), starsLine(Math.round(average)), el("small", {}, t("ratingsCount", { n: list.length }))),
+      el("div", { class: "ratings-bars" }, ...counts.map(([n, c]) =>
+        el("div", { class: "ratings-bar" }, el("span", {}, `${n}★`), el("i", {}, el("b", { style: { width: `${(c / most) * 100}%` } })), el("small", {}, String(c)))))),
+    list.length
+      ? el("div", { class: "sgroup ratings-list" }, ...list.map((r) =>
+        el("div", { class: "rating-item" },
+          avatar({ id: r.user_id, name: r.person?.display_name || "?", url: r.person?.avatar_url }, "sm"),
+          el("div", { class: "rating-main" },
+            el("div", { class: "rating-top" }, el("b", {}, r.person?.display_name || "?"), el("small", {}, formatListTime(new Date(r.updated_at)))),
+            starsLine(r.stars),
+            r.comment ? el("p", {}, r.comment) : null))))
+      : el("p", { class: "hint center" }, t("ratingsNone")));
+}
+
+// --- Manage devices: where this account is logged in; log one out ---
+
+function timeAgo(when) {
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(when).getTime()) / 60000));
+  if (!Number.isFinite(minutes) || minutes < 2) return t("agoNow");
+  if (minutes < 60) return t("agoMinutes", { n: minutes });
+  if (minutes < 48 * 60) return t("agoHours", { n: Math.round(minutes / 60) });
+  return t("agoDays", { n: Math.round(minutes / 1440) });
+}
+
+async function devicesPage(box) {
+  let list;
+  try {
+    list = (await rpc("my_devices")) || [];
+  } catch (error) {
+    box.append(el("p", { class: "hint" }, errorText(error)));
+    return;
+  }
+  // (this device is always shown — also before the server knows which login is this one)
+  const here = list.filter((d) => d.current);
+  const others = list.filter((d) => !d.current);
+  const deviceRow = (d) => {
+    const info = describeDevice(d);
+    return el("div", { class: "srow device-row", "data-device": d.id || "here" },
+      el("span", { class: "srow-icon", style: { color: "#0ea5e9" } }, icon(info.phone ? "smartphone" : "computer")),
+      el("span", { class: "srow-text" },
+        el("span", { class: "srow-label" }, info.name || t("deviceUnknown")),
+        el("small", {}, d.current ? el("span", { class: "online-text" }, `● ${t("deviceInUse")}`) : t("deviceLastUsed", { when: timeAgo(d.last_active) }))),
+      d.current ? null : el("button", { class: "btn small danger-soft", type: "button", onclick: () => removeDevice(d, info) }, t("deviceLogout")));
+  };
+  box.append(
+    groupTitle(t("thisDevice")),
+    rows(...(here.length ? here : [{ current: true, user_agent: navigator.userAgent }]).map(deviceRow)),
+    groupTitle(t("otherDevices")),
+    others.length ? rows(...others.map(deviceRow)) : el("p", { class: "hint" }, t("noOtherDevices")),
+    others.length > 1 ? el("button", { class: "btn danger wide", type: "button", onclick: logoutOtherDevices, "data-action": "logout-others" }, t("logoutOthers")) : null,
+    el("p", { class: "note" }, t("devicesNote")));
+}
+
+async function removeDevice(device, info) {
+  const ok = await confirmDialog({ title: t("deviceLogoutTitle", { name: info.name || t("deviceUnknown") }), text: t("deviceLogoutConfirm"), ok: t("deviceLogout"), danger: true });
+  if (!ok) return;
+  try {
+    await rpc("remove_device", { p_session: device.id });
+    toast(t("deviceLoggedOut"));
+    refreshPage("devices");
+  } catch (error) {
+    toast(errorText(error));
+  }
+}
+
+// --- Linked accounts: the ways to log in to this account ---
+
+function linkedPage(box) {
+  const identities = state.session?.user?.identities || [];
+  const password = identities.some((i) => i.provider === "email") || isPasswordAccount();
+  const google = identities.find((i) => i.provider === "google");
+  const method = (iconName, color, label, sub, on) =>
+    el("div", { class: `srow static${on ? "" : " off"}`, "data-method": label },
+      el("span", { class: "srow-icon", style: color ? { color } : null }, icon(iconName)),
+      el("span", { class: "srow-text" }, el("span", { class: "srow-label" }, label), el("small", {}, sub)),
+      on ? icon("check", "linked-check") : null);
+  box.append(
+    el("p", { class: "hint" }, t("linkedIntro")),
+    rows(
+      method("key", "#f59e0b", t("linkedPassword"), password ? t("linkedPasswordSub", { username: state.me.username }) : t("linkedNotSet"), password),
+      method("google", "", "Google", google ? (google.identity_data?.email || t("linkedOn")) : CONFIG.GOOGLE_LOGIN ? t("linkedGoogleNotLinked") : t("linkedGoogleOff"), Boolean(google)),
+      CONFIG.GOOGLE_LOGIN && !google
+        ? row({ icon: "link", label: t("linkedGoogleLink"), onClick: linkGoogle, name: "link-google" })
+        : null,
+    ),
+    password ? rows(row({ icon: "key", color: "#2f7cf6", label: t("changePassword"), onClick: changePassword, name: "password" })) : null);
+}
+
+async function linkGoogle() {
+  const { error } = await sb.auth.linkIdentity({ provider: "google", options: { redirectTo: location.origin + location.pathname } });
+  if (error) toast(errorText(error), 6000);
 }

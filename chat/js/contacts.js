@@ -1,6 +1,6 @@
 // The "Contacts" tab, finding people by username, and the contact info page.
-import { sb, state, rpc } from "./db.js";
-import { $, el, icon, avatar, personOf, errorText, debounce, toast, confirmDialog, shareText, lastSeenText } from "./ui.js";
+import { sb, state, rpc, findPeople } from "./db.js";
+import { $, el, icon, avatar, personOf, errorText, debounce, toast, confirmDialog, shareText, lastSeenText, formatChatId } from "./ui.js";
 import { t } from "./i18n.js";
 import { getConversations, getConversation, loadChats, onChatsChange } from "./chats.js";
 import { isOnline } from "./presence.js";
@@ -67,30 +67,21 @@ export function showNewChat() {
 }
 
 async function search() {
-  const typed = $("#search-input").value.trim();
-  const query = typed.toLowerCase().replace(/^@/, "").replace(/[^a-z0-9_]/g, "");
-  // web 1.8.0: a Chat ID (9 digits, maybe written "482 913 756") finds that person too
-  const chatId = /^[\d\s-]+$/.test(typed) ? typed.replace(/\D/g, "") : "";
   const results = $("#search-results");
   const hint = $("#search-hint");
   const seq = ++searchSeq;
-  if (query.length < 2) {
-    results.replaceChildren();
-    hint.textContent = t("searchHint");
+  let data;
+  try {
+    // a username, or a Chat ID (9 digits, maybe written "482 913 756" — web 1.8.0)
+    data = await findPeople($("#search-input").value);
+  } catch (error) {
+    if (seq === searchSeq) hint.textContent = errorText(error);
     return;
   }
-  let request = sb.from("profiles").select("id, username, display_name, avatar_url");
-  request = /^[1-9]\d{8}$/.test(chatId)
-    ? request.or(`chat_id.eq.${chatId},username.ilike.${chatId}*`)
-    : request.ilike("username", `${query}%`);
-  const { data, error } = await request
-    .neq("id", state.me.id)
-    .not("username", "is", null)
-    .order("username")
-    .limit(20);
   if (seq !== searchSeq) return;   // a newer search already started
-  if (error) {
-    hint.textContent = errorText(error);
+  if (data === null) {
+    results.replaceChildren();
+    hint.textContent = t("searchHint");
     return;
   }
   hint.textContent = data.length ? "" : t("noResults");
@@ -131,9 +122,7 @@ export async function showUserPage(conversationId) {
   if (c.kind === "group") return location.replace(`#/group/${c.id}`);
   const online = isOnline(c.other_id);
   const status = online ? t("online") : lastSeenText(c.other_last_seen_at);
-
-  const action = (iconName, label, onClick) =>
-    el("button", { type: "button", onclick: onClick }, el("span", { class: "ua-icon" }, icon(iconName)), label);
+  const action = userAction;
 
   page.replaceChildren(
     el("div", { class: "user-hero" },
@@ -163,6 +152,59 @@ export async function showUserPage(conversationId) {
           if (sent && !$("#screen-user").hidden) showUserPage(c.id);   // "Block" may have changed
         },
       }, el("span", { class: "mi-icon" }, icon("flag")), el("span", { class: "mi-text" }, t("reportPersonMenu", { name: c.other_display_name })))));
+}
+
+const userAction = (iconName, label, onClick) =>
+  el("button", { type: "button", onclick: onClick }, el("span", { class: "ua-icon" }, icon(iconName)), label);
+
+// --- Someone found by Chat ID (#/id/<Chat ID>: a QR code or a shared link — web 1.9.0) ---
+
+export async function showPersonByChatId(chatId) {
+  const page = $("#user-page");
+  const say = (text) => page.replaceChildren(el("p", { class: "hint center" }, text));
+  say(t("pleaseWait"));
+  if (!/^[1-9]\d{8}$/.test(chatId || "")) return say(t("qrPersonNotFound"));
+  const me = state.me;
+  if (chatId === me.chat_id) {
+    page.replaceChildren(
+      el("p", { class: "found-banner mine" }, t("qrThisIsYou")),
+      el("div", { class: "user-hero" },
+        avatar({ id: me.id, name: me.display_name, url: me.avatar_url }, "xl"),
+        el("h2", {}, me.display_name),
+        el("p", {}, `@${me.username} · ${t("chatId")}: ${formatChatId(me.chat_id)}`)),
+      el("div", { class: "user-actions" }, userAction("qr", t("qrMine"), () => location.replace("#/qr"))));
+    return;
+  }
+  const { data: p, error } = await sb.from("profiles").select("id, username, display_name, avatar_url, chat_id")
+    .eq("chat_id", chatId).maybeSingle();
+  if (location.hash !== `#/id/${chatId}`) return;   // moved on meanwhile
+  if (error) return say(errorText(error));
+  if (!p) return say(t("qrPersonNotFound"));
+  // someone I already talk to: their usual page (block, report, phone number …)
+  if (!getConversations().length) await loadChats().catch(() => {});
+  const known = getConversations().find((c) => c.kind !== "group" && c.other_id === p.id);
+  if (known) return location.replace(`#/user/${known.id}`);
+  page.replaceChildren(
+    el("p", { class: "found-banner" }, icon("check"), t("qrFound", { id: formatChatId(p.chat_id) })),
+    el("div", { class: "user-hero" },
+      avatar(personOf(p), "xl", isOnline(p.id)),
+      el("h2", {}, p.display_name),
+      el("p", {}, `@${p.username}`)),
+    el("div", { class: "user-actions" },
+      userAction("chat", t("message"), () => openChatWith(p.id, true)),
+      userAction("phone", t("voiceCall"), () => callPerson(p.id, "audio")),
+      userAction("video", t("videoCall"), () => callPerson(p.id, "video"))));
+}
+
+/** A call to someone I have no chat with yet: the chat first (calls belong to a chat). */
+async function callPerson(userId, kind) {
+  try {
+    const id = await rpc("get_or_create_conversation", { other: userId });
+    loadChats();
+    startCall(id, kind);
+  } catch (error) {
+    toast(errorText(error));
+  }
 }
 
 function infoItem(iconName, label, value, onClick) {

@@ -20,7 +20,7 @@ const useBridge = Boolean(CONFIG.BRIDGE_URL) && localStorage.getItem("apiRoute")
 export const API_URL = useBridge ? CONFIG.BRIDGE_URL : CONFIG.SUPABASE_URL;
 
 // The login is kept under the same name whichever way is used, so switching never logs anyone out.
-const SESSION_KEY = `sb-${new URL(CONFIG.SUPABASE_URL || "https://x.invalid").hostname.split(".")[0]}-auth-token`;
+export const SESSION_KEY = `sb-${new URL(CONFIG.SUPABASE_URL || "https://x.invalid").hostname.split(".")[0]}-auth-token`;
 
 export const sb = isConfigured
   ? window.supabase.createClient(API_URL, CONFIG.SUPABASE_KEY, {
@@ -118,7 +118,25 @@ export async function rpc(name, args = {}) {
   return data;
 }
 
-export const PROFILE_COLUMNS = "id, username, display_name, phone, avatar_url, show_online, notify_preview, lang, last_seen_at, chat_id";
+/**
+ * People found by what was typed (web 1.9.0 — New chat, choosing people for a group, adding people to
+ * a call): a username starting with it, or 9 digits ("731 205 468", spaces allowed) = that Chat ID.
+ * Never me. null when too little was typed (less than 2 letters).
+ */
+export async function findPeople(typed, limit = 20) {
+  const text = String(typed || "").trim();
+  const handle = text.toLowerCase().replace(/^@/, "").replace(/[^a-z0-9_]/g, "");
+  const digits = /^[\d\s-]+$/.test(text) ? text.replace(/\D/g, "") : "";
+  const byChatId = /^[1-9]\d{8}$/.test(digits);
+  if (!byChatId && handle.length < 2) return null;
+  let request = sb.from("profiles").select("id, username, display_name, avatar_url");
+  request = byChatId ? request.or(`chat_id.eq.${digits},username.ilike.${digits}*`) : request.ilike("username", `${handle}%`);
+  const { data, error } = await request.neq("id", state.me.id).not("username", "is", null).order("username").limit(limit);
+  if (error) throw error;
+  return data || [];
+}
+
+export const PROFILE_COLUMNS ="id, username, display_name, phone, avatar_url, show_online, notify_preview, lang, last_seen_at, chat_id";
 
 export async function loadMe() {
   const me = () => sb.from("profiles").select(PROFILE_COLUMNS).eq("id", state.session.user.id).maybeSingle();
