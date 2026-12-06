@@ -118,10 +118,15 @@ export async function rpc(name, args = {}) {
   return data;
 }
 
-export const PROFILE_COLUMNS = "id, username, display_name, phone, avatar_url, show_online, notify_preview, lang, last_seen_at";
+export const PROFILE_COLUMNS = "id, username, display_name, phone, avatar_url, show_online, notify_preview, lang, last_seen_at, chat_id";
 
 export async function loadMe() {
-  const { data, error } = await sb.from("profiles").select(PROFILE_COLUMNS).eq("id", state.session.user.id).maybeSingle();
+  const me = () => sb.from("profiles").select(PROFILE_COLUMNS).eq("id", state.session.user.id).maybeSingle();
+  let { data, error } = await me();
+  // a database before 1.8.0 has no chat_id yet: everything else still loads
+  if (error && /chat_id/.test(error.message || "")) {
+    ({ data, error } = await sb.from("profiles").select(PROFILE_COLUMNS.replace(", chat_id", "")).eq("id", state.session.user.id).maybeSingle());
+  }
   if (error) throw error;
   if (data) {
     // web 1.6.2: my number and who may see it live in their own table, which only I can read

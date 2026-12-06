@@ -18,6 +18,7 @@ import * as groups from "./groups.js";
 import { startRealtime, stopRealtime, onChange, onReconnect } from "./realtime.js";
 import { startPresence, stopPresence } from "./presence.js";
 import { initStories, startStories, stopStories } from "./stories.js";
+import { initChatHeads, chatHeadMessage, stopChatHeads } from "./chatheads.js";
 import { cleanupExpiredMedia } from "./media.js";
 import { playMessageSound } from "./sounds.js";
 import { watchForUpdates } from "./update.js";
@@ -115,7 +116,7 @@ function route() {
       break;
     case "settings":
       show("settings");
-      profile.showSettingsPage(arg || "account");
+      profile.showSettingsPage(arg || "general");
       break;
     case "call":   // from a call notification: #/call/<id>[/answer|/decline]
       go("#/chats", { replace: true });
@@ -216,6 +217,7 @@ function stopServices() {
   stopRealtime();
   stopPresence();
   stopStories();
+  stopChatHeads();
   calls.stopCallService();
 }
 
@@ -275,6 +277,7 @@ async function boot() {
   profile.initProfile();
   groups.initGroups();
   initStories();
+  initChatHeads();
 
   $$("[data-back]").forEach((button) => button.addEventListener("click", goBack));
   window.addEventListener("hashchange", () => {
@@ -290,6 +293,7 @@ async function boot() {
     if (payload.eventType === "INSERT" && row?.sender_id !== state.me?.id && !handledByOpenChat &&
         document.visibilityState === "visible" && row?.kind !== "call") {
       playMessageSound();
+      chatHeadMessage(row);   // web 1.8.0: the round picture at the edge (Settings → Chat heads)
     }
   });
   onChange("message_reactions", (payload) => chat.handleReaction(payload));

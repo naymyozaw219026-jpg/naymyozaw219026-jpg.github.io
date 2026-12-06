@@ -67,7 +67,10 @@ export function showNewChat() {
 }
 
 async function search() {
-  const query = $("#search-input").value.trim().toLowerCase().replace(/^@/, "").replace(/[^a-z0-9_]/g, "");
+  const typed = $("#search-input").value.trim();
+  const query = typed.toLowerCase().replace(/^@/, "").replace(/[^a-z0-9_]/g, "");
+  // web 1.8.0: a Chat ID (9 digits, maybe written "482 913 756") finds that person too
+  const chatId = /^[\d\s-]+$/.test(typed) ? typed.replace(/\D/g, "") : "";
   const results = $("#search-results");
   const hint = $("#search-hint");
   const seq = ++searchSeq;
@@ -76,10 +79,11 @@ async function search() {
     hint.textContent = t("searchHint");
     return;
   }
-  const { data, error } = await sb
-    .from("profiles")
-    .select("id, username, display_name, avatar_url")
-    .ilike("username", `${query}%`)
+  let request = sb.from("profiles").select("id, username, display_name, avatar_url");
+  request = /^[1-9]\d{8}$/.test(chatId)
+    ? request.or(`chat_id.eq.${chatId},username.ilike.${chatId}*`)
+    : request.ilike("username", `${query}%`);
+  const { data, error } = await request
     .neq("id", state.me.id)
     .not("username", "is", null)
     .order("username")

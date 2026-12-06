@@ -1,8 +1,12 @@
-// The "Profile" tab and every settings page (#/settings/<page>).
+// The "Me" tab and every settings page (#/settings/<page>).
+// Web 1.8.0 (ME-PAGE-PLAN.md): Me = my card (photo, name, Chat ID, @username) → Settings, Security &
+// privacy, Help & feedback, About → Log out. Nothing was taken away — every old page still opens by its
+// address; some things only moved: the phone number → Settings › Phone number, "show when I'm online"
+// → Settings, the password → Security & privacy, language / theme / text size → Settings (a quick menu).
 import { sb, state, rpc } from "./db.js";
 import { CONFIG } from "./config.js";
 import {
-  $, el, icon, avatar, toast, errorText, confirmDialog, promptDialog, openSheet, shareText, setBusy,
+  $, el, icon, avatar, toast, errorText, confirmDialog, promptDialog, alertDialog, openSheet, shareText, setBusy, setIcon,
 } from "./ui.js";
 import { t, getLang, setLang } from "./i18n.js";
 import { uploadAvatar, removeOldAvatars, removeMediaFiles, clearUrlCache } from "./media.js";
@@ -13,54 +17,142 @@ import {
 import { refreshPresence } from "./presence.js";
 import { soundsOn, vibrationOn, ringtoneChoice, messageSoundChoice, previewSound, stopPreview } from "./sounds.js";
 import { showPrivacy, privacyLink } from "./auth.js";
-import { shareMyUsername } from "./contacts.js";
+import { shareMyUsername, openChatWith } from "./contacts.js";
+import { chatHeadsOn, setChatHeads, isApk, tellApk } from "./chatheads.js";
 
 const PHONE = /^[0-9+() -]{0,20}$/;
+let currentPage = "";
 
 export function initProfile() {
-  $("#profile-photo").addEventListener("click", changePhoto);
+  $("#profile-photo").addEventListener("click", (event) => {
+    event.stopPropagation();   // (not the card: that opens the account page)
+    changePhoto();
+  });
+  $("#profile-chatid").addEventListener("click", (event) => {
+    event.stopPropagation();
+    copyChatId();
+  });
+  const meCard = $("#me-card");
+  meCard.setAttribute("tabindex", "0");
+  meCard.addEventListener("click", () => (location.hash = "#/settings/account"));
+  meCard.addEventListener("keydown", (event) => {
+    if ((event.key === "Enter" || event.key === " ") && event.target === meCard) {
+      event.preventDefault();
+      location.hash = "#/settings/account";
+    }
+  });
+  $("#btn-theme-quick").addEventListener("click", toggleTheme);
+  window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", updateThemeButton);
   document.addEventListener("installchange", () => {
     if (!$("#screen-profile").hidden) showProfile();
+    if (!$("#screen-settings").hidden && currentPage === "general") showSettingsPage("general");
   });
+  updateThemeButton();
 }
 
 const isPasswordAccount = () => (state.session?.user?.app_metadata?.provider || "email") === "email";
 const meAsPerson = () => ({ id: state.me.id, name: state.me.display_name, url: state.me.avatar_url });
+const go = (page) => () => (location.hash = `#/settings/${page}`);
+
+/** "482913756" -> "482 913 756" (easier to read out). */
+export const formatChatId = (id) => String(id || "").replace(/^(\d{3})(\d{3})(\d{3})$/, "$1 $2 $3");
+
+async function copyChatId() {
+  const id = state.me?.chat_id;
+  if (!id) return;
+  try {
+    await navigator.clipboard.writeText(id);
+    toast(t("chatIdCopied"));
+  } catch {
+    toast(`${t("chatId")}: ${formatChatId(id)}`, 6000);
+  }
+}
+
+const shareChatId = () => shareText(t("chatIdShare", { id: formatChatId(state.me.chat_id), app: t("appName") }));
+
+// --- light / dark ---
+
+const effectiveTheme = () => document.documentElement.dataset.theme ||
+  (window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+
+function applyTheme(value) {
+  if (value) {
+    localStorage.setItem("theme", value);
+    document.documentElement.dataset.theme = value;
+  } else {
+    localStorage.removeItem("theme");
+    delete document.documentElement.dataset.theme;
+  }
+  updateThemeButton();
+}
+
+/** 🌙 / ☀️ at the top of Me: the other one at once. */
+function toggleTheme() {
+  applyTheme(effectiveTheme() === "dark" ? "light" : "dark");
+}
+
+function updateThemeButton() {
+  const button = $("#btn-theme-quick");
+  if (button) setIcon(button, effectiveTheme() === "dark" ? "sun" : "moon");
+}
+
+function applyTextSize(value) {
+  if (value) {
+    localStorage.setItem("textSize", value);
+    document.documentElement.dataset.textSize = value;
+  } else {
+    localStorage.removeItem("textSize");
+    delete document.documentElement.dataset.textSize;
+  }
+}
 
 // ---------------------------------------------------------------------
-// Profile tab
+// The lists (Me and the settings pages)
+// ---------------------------------------------------------------------
+
+/** One row: icon, label (+ a small line), a value on the right and ›, or a switch. */
+function row({ icon: iconName, color = "", label, sub = "", value = "", onClick = null, toggle = null, danger = false, name = "" }) {
+  const left = el("span", { class: "srow-icon", style: color ? { color } : null }, icon(iconName));
+  const text = el("span", { class: "srow-text" }, el("span", { class: "srow-label" }, label), sub ? el("small", {}, sub) : null);
+  if (toggle) {
+    const input = el("input", { type: "checkbox", role: "switch" });
+    input.checked = Boolean(toggle.checked);
+    input.disabled = Boolean(toggle.disabled);
+    input.addEventListener("change", () => toggle.onChange(input.checked, input));
+    return el("label", { class: "srow", "data-row": name || null }, left, text, el("span", { class: "switch" }, input, el("span")));
+  }
+  return el("button", { class: `srow${danger ? " danger" : ""}`, type: "button", onclick: onClick, "data-row": name || null },
+    left, text, value ? el("span", { class: "srow-value" }, value) : null, danger ? null : icon("chevron", "srow-chev"));
+}
+const rows = (...items) => el("div", { class: "sgroup" }, ...items.filter(Boolean));
+const groupTitle = (text) => el("h3", { class: "sgroup-title" }, text);
+
+// ---------------------------------------------------------------------
+// Me tab
 // ---------------------------------------------------------------------
 
 export function showProfile() {
   const me = state.me;
   if (!me) return;
-  $("#profile-avatar").replaceChildren(avatar(meAsPerson(), "xl"));
+  $("#profile-avatar").replaceChildren(avatar(meAsPerson(), "lg"));
   $("#profile-name").textContent = me.display_name;
-  // 🔒: my number is set to "only me" (web 1.6.2)
-  $("#profile-sub").textContent = me.phone
-    ? `${me.phone}${me.phone_visibility === "nobody" ? " 🔒" : ""} · @${me.username}`
-    : `@${me.username}`;
-
-  const go = (page) => () => (location.hash = `#/settings/${page}`);
-  $("#profile-menu").replaceChildren(...[
-    menuItem("person", t("accountSettings"), t("accountSettingsSub"), go("account")),
-    menuItem("bell", t("notifications"), t("notificationsSub"), go("notifications")),
-    menuItem("shield", t("privacySecurity"), t("privacySecuritySub"), go("privacy")),
-    menuItem("data", t("dataUsage"), t("dataUsageSub"), go("data")),
-    menuItem("palette", t("languageTheme"), t("languageThemeSub"), go("appearance")),
-    menuItem("info", t("aboutApp"), `${CONFIG.APP_NAME} ${CONFIG.APP_VERSION}`, go("about")),
-    !isStandalone() && canInstall() ? menuItem("install", t("installApp"), t("installAppSub"), installApp) : null,
-    menuItem("share", t("shareUsername"), `@${me.username}`, shareMyUsername),
-    el("div", { class: "menu-sep" }),
-    menuItem("logout", t("logout"), "", logout, true),
-  ].filter(Boolean));
-}
-
-function menuItem(iconName, label, sub, onClick, danger = false) {
-  return el("button", { class: `menu-item ${danger ? "danger" : ""}`, type: "button", onclick: onClick },
-    el("span", { class: "mi-icon" }, icon(iconName)),
-    el("span", { class: "mi-text" }, label, sub ? el("small", {}, sub) : null),
-    danger ? null : icon("chevron"));
+  const chatId = $("#profile-chatid");
+  chatId.hidden = !me.chat_id;   // (a database before 1.8.0 has none)
+  chatId.replaceChildren(`${t("chatId")}: ${formatChatId(me.chat_id)}`, icon("copy"));
+  chatId.setAttribute("aria-label", t("copyChatId"));
+  $("#profile-sub").textContent = me.username ? `@${me.username}` : "";
+  $("#profile-menu").replaceChildren(
+    rows(
+      row({ icon: "gear", label: t("settings"), onClick: go("general"), name: "settings" }),
+      row({ icon: "shield", label: t("privacySecurity"), onClick: go("privacy"), name: "privacy" }),
+    ),
+    rows(
+      row({ icon: "help", label: t("helpFeedback"), onClick: go("help"), name: "help" }),
+      row({ icon: "info", label: t("aboutApp"), value: CONFIG.APP_VERSION, onClick: go("about"), name: "about" }),
+    ),
+    el("button", { class: "me-logout", type: "button", onclick: logout }, icon("logout"), t("logout")),
+  );
+  updateThemeButton();
 }
 
 function changePhoto() {
@@ -87,7 +179,7 @@ function pickAvatar() {
       if (error) throw error;
       state.me.avatar_url = url;
       document.dispatchEvent(new Event("profilechange"));
-      if (!$("#screen-settings").hidden) showSettingsPage("account");
+      if (!$("#screen-settings").hidden) showSettingsPage(currentPage || "account");
       toast(t("photoSaved"));
     } catch (error) {
       toast(errorText(error));
@@ -102,7 +194,7 @@ async function removeAvatar() {
   state.me.avatar_url = null;
   removeOldAvatars(state.me.id).catch(() => {});
   document.dispatchEvent(new Event("profilechange"));
-  if (!$("#screen-settings").hidden) showSettingsPage("account");
+  if (!$("#screen-settings").hidden) showSettingsPage(currentPage || "account");
 }
 
 export async function logout() {
@@ -117,6 +209,9 @@ export async function logout() {
 // ---------------------------------------------------------------------
 
 const PAGES = {
+  general: ["settings", generalPage],
+  phone: ["phoneNumber", phonePage],
+  help: ["helpFeedback", helpPage],
   account: ["accountSettings", accountPage],
   notifications: ["notifications", notificationsPage],
   privacy: ["privacySecurity", privacyPage],
@@ -127,15 +222,27 @@ const PAGES = {
 };
 
 export function showSettingsPage(page) {
-  const [titleKey, build] = PAGES[page] || PAGES.account;
+  currentPage = PAGES[page] ? page : "general";
+  const [titleKey, build] = PAGES[currentPage];
   $("#settings-title").textContent = t(titleKey);
   const box = $("#settings-page");
   // Each visit builds into a fresh container: a page that is still loading (the blocked list waits
   // for the server) and finishes after you moved on fills its own detached box, not the new page.
   const content = el("div", { class: "settings-content" });
   box.replaceChildren(content);
-  build(content);
+  // (a part that is not there — e.g. "install" when installed — is null: left out, never the text "null")
+  build({ append: (...parts) => content.append(...parts.filter((part) => part !== null && part !== undefined && part !== false)) });
   box.scrollTop = 0;
+}
+
+/** Shows a page again with what changed (only if it is still the page on screen). */
+function refreshPage(page) {
+  if (!$("#screen-settings").hidden && currentPage === page) {
+    const box = $("#settings-page");
+    const scroll = box.scrollTop;
+    showSettingsPage(page);
+    box.scrollTop = scroll;
+  }
 }
 
 function card(title, ...children) {
@@ -166,29 +273,167 @@ function field(label, inputProps) {
   return [el("label", { class: "field" }, el("span", {}, label), input), input];
 }
 
-// --- Account ---
+// --- Settings (web 1.8.0): chat heads first, then the phone number, then everything else ---
+
+const THEMES = () => [["", t("themeSystem")], ["light", t("themeLight")], ["dark", t("themeDark")]];
+const TEXT_SIZES = () => [["", t("textNormal")], ["large", t("textLarge")], ["xlarge", t("textXLarge")]];
+const LANGS = [["my", "မြန်မာ"], ["en", "English"]];
+const labelOf = (options, value) => (options.find(([v]) => v === value) || options[0])[1];
+
+/** Who can see my number, in a few words (the row in Settings). */
+function visibilityLabel() {
+  const v = state.me.phone_visibility || "contacts";
+  return { everyone: t("phoneSeenEveryone"), contacts: t("phoneSeenContacts"), nobody: `${t("phoneSeenNobody")} 🔒` }[v] || t("phoneSeenContacts");
+}
+
+function generalPage(box) {
+  const me = state.me;
+  box.append(
+    rows(
+      row({
+        icon: "heads", label: t("chatHeads"), sub: t("chatHeadsSub"), name: "chat-heads",
+        toggle: {
+          checked: chatHeadsOn(),
+          onChange: (on) => {
+            setChatHeads(on);
+            if (!on && isApk()) tellApk(false);   // over other apps too (the Android app)
+            refreshPage("general");
+          },
+        },
+      }),
+      // in the Android app: the heads can also show over other apps, with the app closed (APK 1.4.0)
+      isApk() && chatHeadsOn()
+        ? row({ icon: "smartphone", label: t("chatHeadsAndroid"), sub: t("chatHeadsAndroidSub"), value: t("chatHeadsAllow"), onClick: () => tellApk(true), name: "chat-heads-android" })
+        : null,
+    ),
+    groupTitle(t("accountGroup")),
+    rows(row({
+      icon: "smartphone", color: "#16a34a", label: t("phoneNumber"), name: "phone",
+      // the number and who sees it on the small line (room for big letters); "not added" on the right
+      sub: me.phone ? `${me.phone} · ${visibilityLabel()}` : t("phoneAddSub"), value: me.phone ? "" : t("phoneNotSet"), onClick: go("phone"),
+    })),
+    rows(
+      row({ icon: "bell", label: t("notifications"), sub: t("notificationsSub"), onClick: go("notifications"), name: "notifications" }),
+      row({ icon: "data", color: "#16a34a", label: t("dataUsage"), sub: t("dataUsageSub"), onClick: go("data"), name: "data" }),
+    ),
+    rows(
+      row({ icon: "translate", color: "#7c3aed", label: t("language"), value: labelOf(LANGS, getLang()), onClick: pickLanguage, name: "language" }),
+      row({ icon: "palette", color: "#ec4899", label: t("theme"), value: labelOf(THEMES(), localStorage.getItem("theme") || ""), onClick: pickTheme, name: "theme" }),
+      row({ icon: "textsize", color: "#f97316", label: t("textSize"), value: labelOf(TEXT_SIZES(), localStorage.getItem("textSize") || ""), onClick: pickTextSize, name: "text-size" }),
+    ),
+    rows(row({
+      icon: "online", color: "#22c55e", label: t("showOnline"), sub: t("showOnlineSub"), name: "online",
+      toggle: { checked: me.show_online, onChange: setShowOnline },
+    })),
+    !isStandalone() && canInstall()
+      ? rows(row({ icon: "install", label: t("installApp"), sub: t("installAppSub"), onClick: installApp, name: "install" }))
+      : null,
+  );
+}
+
+async function setShowOnline(checked, input) {
+  input.disabled = true;
+  const { error } = await sb.from("profiles").update({ show_online: checked }).eq("id", state.me.id);
+  input.disabled = false;
+  if (error) {
+    input.checked = !checked;
+    return toast(errorText(error));
+  }
+  state.me.show_online = checked;
+  refreshPresence();
+}
+
+/** A quick menu with the choices; the current one has a ✓. */
+function pick(title, options, value, onPick) {
+  openSheet({
+    title,
+    items: options.map(([v, label]) => ({ icon: v === value ? "check" : "", label, onClick: () => onPick(v) })),
+  });
+}
+
+function pickLanguage() {
+  pick(t("language"), LANGS, getLang(), (v) => {
+    if (v === getLang()) return;
+    setLang(v);
+    document.dispatchEvent(new Event("langchange"));   // (the page is drawn again in the new language)
+  });
+}
+
+function pickTheme() {
+  pick(t("theme"), THEMES(), localStorage.getItem("theme") || "", (v) => {
+    applyTheme(v);
+    refreshPage("general");
+  });
+}
+
+function pickTextSize() {
+  pick(t("textSize"), TEXT_SIZES(), localStorage.getItem("textSize") || "", (v) => {
+    applyTextSize(v);
+    refreshPage("general");
+  });
+}
+
+// --- Phone number (Settings › Phone number): the number and who can see it ---
+
+function phonePage(box) {
+  const me = state.me;
+  const [phoneField, phoneInput] = field(t("phoneNumber"), { value: me.phone || "", maxlength: 20, type: "tel", autocomplete: "tel", placeholder: "+95 9 ..." });
+  const save = el("button", { class: "btn primary", type: "submit" }, t("saveChanges"));
+  const form = el("form", {
+    onsubmit: async (event) => {
+      event.preventDefault();
+      const phone = phoneInput.value.trim();
+      if (!PHONE.test(phone)) return toast(t("errPhone"));
+      if ((phone || null) === (me.phone || null)) return toast(t("saved"));
+      setBusy(save, true);
+      // the number goes to its own private table (web 1.6.2)
+      const { error } = await sb.rpc("set_my_phone", { p_phone: phone });
+      setBusy(save, false);
+      if (error) return toast(errorText(error));
+      me.phone = phone || null;
+      document.dispatchEvent(new Event("profilechange"));
+      toast(t("saved"));
+      refreshPage("phone");
+    },
+  }, phoneField, save);
+  box.append(card(t("phoneNumber"), form), phoneVisibilityCard());
+}
+
+// web 1.6.2: who can see my phone number — the server itself keeps it from everyone else
+function phoneVisibilityCard() {
+  return card(t("phoneVisibility"),
+    radios("phone-visibility", [["everyone", t("phoneEveryone")], ["contacts", t("phoneContacts")], ["nobody", t("phoneNobody")]],
+      state.me.phone_visibility || "contacts", async (choice) => {
+        try {
+          await rpc("set_phone_visibility", { p_visibility: choice });
+          state.me.phone_visibility = choice;
+          document.dispatchEvent(new Event("profilechange"));
+          toast(t("saved"));
+        } catch (error) {
+          toast(errorText(error));
+        }
+      }),
+    el("p", { class: "note" }, state.me.phone ? t("phoneVisibilityNote") : t("phoneNoneYet")));
+}
+
+// --- Account (tap on my card): photo, name, Chat ID, username ---
 
 function accountPage(box) {
   const me = state.me;
   const [nameField, nameInput] = field(t("fullName"), { value: me.display_name, maxlength: 40, autocomplete: "name" });
-  const [phoneField, phoneInput] = field(t("phoneNumber"), { value: me.phone || "", maxlength: 20, type: "tel", autocomplete: "tel", placeholder: "+95 9 ..." });
   const save = el("button", { class: "btn primary", type: "submit" }, t("saveChanges"));
 
   const form = el("form", {
     onsubmit: async (event) => {
       event.preventDefault();
       const name = nameInput.value.trim();
-      const phone = phoneInput.value.trim();
       if (!name) return toast(t("errDisplayName"));
-      if (!PHONE.test(phone)) return toast(t("errPhone"));
+      if (name === me.display_name) return toast(t("saved"));
       setBusy(save, true);
-      let { error } = await sb.from("profiles").update({ display_name: name }).eq("id", me.id);
-      // the number goes to its own private table (web 1.6.2), only when it changed
-      if (!error && (phone || null) !== (me.phone || null)) ({ error } = await sb.rpc("set_my_phone", { p_phone: phone }));
+      const { error } = await sb.from("profiles").update({ display_name: name }).eq("id", me.id);
       setBusy(save, false);
       if (error) return toast(errorText(error));
       me.display_name = name;
-      me.phone = phone || null;
       document.dispatchEvent(new Event("profilechange"));
       toast(t("saved"));
     },
@@ -196,24 +441,23 @@ function accountPage(box) {
   el("div", { class: "user-hero" },
     avatar(meAsPerson(), "lg"),
     el("button", { class: "link-btn", type: "button", onclick: changePhoto }, t("changePhoto"))),
-  nameField, phoneField, save);
+  nameField, save);
 
   box.append(
     card(t("profile"), form),
+    me.chat_id
+      ? card(t("chatId"),
+        el("p", { class: "big-id" }, formatChatId(me.chat_id)),
+        el("p", { class: "note" }, t("chatIdNote")),
+        el("div", { class: "btn-row" },
+          el("button", { class: "btn", type: "button", onclick: copyChatId }, icon("copy"), t("copy")),
+          el("button", { class: "btn", type: "button", onclick: shareChatId }, icon("share"), t("shareChatId"))))
+      : null,
     card(t("username"),
       el("p", { style: { fontSize: "1.3rem", fontWeight: "800" } }, `@${me.username}`),
       el("p", { class: "note" }, t("usernameNote")),
       el("button", { class: "btn", type: "button", onclick: shareMyUsername, style: { marginTop: "12px" } }, icon("share"), t("shareUsername"))),
-    card(t("password"), ...passwordSection()),
   );
-}
-
-function passwordSection() {
-  if (!isPasswordAccount()) return [el("p", { class: "note" }, t("googleAccountNote"))];
-  return [
-    el("button", { class: "btn", type: "button", onclick: changePassword }, icon("lock"), t("changePassword")),
-    el("p", { class: "note" }, t("passwordNote")),
-  ];
 }
 
 async function changePassword() {
@@ -292,37 +536,19 @@ async function notificationsPage(box) {
 // a sound being tried out stops when leaving the page
 window.addEventListener("hashchange", stopPreview);
 
-// --- Privacy & security ---
+// --- Security & privacy ---
 
 async function privacyPage(box) {
   const { count } = await sb.from("blocks").select("blocked_id", { count: "exact", head: true });
   box.append(
-    card(t("privacy"),
-      toggle(t("showOnline"), t("showOnlineSub"), state.me.show_online, async (checked) => {
-        const { error } = await sb.from("profiles").update({ show_online: checked }).eq("id", state.me.id);
-        if (error) return toast(errorText(error));
-        state.me.show_online = checked;
-        refreshPresence();
-      }),
-      el("button", { class: "menu-item", type: "button", onclick: () => (location.hash = "#/settings/blocked"), style: { padding: "12px 0" } },
-        el("span", { class: "mi-icon" }, icon("block")),
-        el("span", { class: "mi-text" }, t("blockedPeople"), el("small", {}, t("blockedCount", { n: count || 0 }))),
-        icon("chevron"))),
-    // web 1.6.2: who can see my phone number — the server itself keeps it from everyone else
-    card(t("phoneVisibility"),
-      radios("phone-visibility", [["everyone", t("phoneEveryone")], ["contacts", t("phoneContacts")], ["nobody", t("phoneNobody")]],
-        state.me.phone_visibility || "contacts", async (choice) => {
-          try {
-            await rpc("set_phone_visibility", { p_visibility: choice });
-            state.me.phone_visibility = choice;
-            document.dispatchEvent(new Event("profilechange"));
-            toast(t("saved"));
-          } catch (error) {
-            toast(errorText(error));
-          }
-        }),
-      el("p", { class: "note" }, state.me.phone ? t("phoneVisibilityNote") : t("phoneNoneYet"))),
-    card(t("security"), ...passwordSection()),
+    phoneVisibilityCard(),
+    rows(
+      row({ icon: "block", color: "#ef4444", label: t("blockedPeople"), value: t("blockedCount", { n: count || 0 }), onClick: go("blocked"), name: "blocked" }),
+      isPasswordAccount()
+        ? row({ icon: "key", color: "#f59e0b", label: t("changePassword"), sub: t("passwordNote"), onClick: changePassword, name: "password" })
+        : row({ icon: "key", color: "#f59e0b", label: t("password"), sub: t("googleAccountNote"), onClick: () => alertDialog({ title: t("password"), text: t("googleAccountNote") }), name: "password" }),
+      row({ icon: "devices", color: "#0ea5e9", label: t("logoutOthers"), sub: t("logoutOthersSub"), onClick: logoutOtherDevices, name: "logout-others" }),
+    ),
     card(t("yourData"),
       el("div", { class: "prose" }, el("p", {}, t("dataStoredNote", { days: CONFIG.MEDIA_KEEP_DAYS }))),
       el("button", { class: "btn", type: "button", onclick: showPrivacy, style: { marginTop: "12px" } }, icon("info"), t("privacyTitle"))),
@@ -330,6 +556,27 @@ async function privacyPage(box) {
       el("button", { class: "btn danger", type: "button", onclick: deleteAccount }, icon("delete"), t("deleteAccount")),
       el("p", { class: "note" }, t("deleteAccountNote"))),
   );
+}
+
+/**
+ * A lost phone, or a device you don't know: every other login of this account ends (their next
+ * request needs the password again) and those devices get no more notifications. This one stays.
+ */
+async function logoutOtherDevices() {
+  const ok = await confirmDialog({ title: t("logoutOthers"), text: t("logoutOthersConfirm"), ok: t("logoutOthersOk"), danger: true });
+  if (!ok) return;
+  try {
+    const { error } = await sb.auth.signOut({ scope: "others" });
+    if (error) throw error;
+    const registration = await navigator.serviceWorker?.getRegistration?.().catch(() => null);
+    const mine = (await registration?.pushManager?.getSubscription().catch(() => null))?.endpoint || "";
+    const { data } = await sb.from("push_subscriptions").select("endpoint");
+    await Promise.all((data || []).filter((s) => s.endpoint !== mine)
+      .map((s) => rpc("remove_push_subscription", { p_endpoint: s.endpoint }).catch(() => {})));
+    toast(t("logoutOthersDone"));
+  } catch (error) {
+    toast(errorText(error));
+  }
 }
 
 async function blockedPage(box) {
@@ -391,6 +638,45 @@ async function deleteAccount() {
   }
 }
 
+// --- Help & feedback (web 1.8.0) ---
+
+const canContactTeam = () => Boolean(CONFIG.SUPPORT_ID) && state.me?.id !== CONFIG.SUPPORT_ID;
+
+function helpPage(box) {
+  box.append(
+    rows(
+      row({ icon: "book", label: t("helpHowTo"), sub: t("helpHowToSub"), onClick: () => alertDialog({ title: t("tipsTitle"), text: t("tipsText") }), name: "how-to" }),
+      row({ icon: "wrench", color: "#f97316", label: t("helpTrouble"), sub: t("helpTroubleSub"), onClick: () => alertDialog({ title: t("helpTrouble"), text: t("helpTroubleText") }), name: "trouble" }),
+    ),
+    rows(
+      canContactTeam()
+        ? row({ icon: "chat", color: "#22c55e", label: t("helpContact"), sub: t("helpContactSub"), onClick: contactTeam, name: "contact" })
+        : null,
+      row({ icon: "flag", color: "#ef4444", label: t("helpRules"), sub: t("helpRulesSub"), onClick: showRules, name: "rules" }),
+    ),
+  );
+}
+
+/** "Write to the Fita team": the chat with the app's owner. */
+async function contactTeam() {
+  try {
+    const { data, error } = await sb.from("profiles").select("id").eq("id", CONFIG.SUPPORT_ID).maybeSingle();
+    if (error) throw error;
+    if (!data) return toast(t("helpContactMissing"));
+    await openChatWith(data.id);
+  } catch (error) {
+    toast(errorText(error));
+  }
+}
+
+function showRules() {
+  alertDialog({
+    title: t("helpRules"),
+    text: t("helpRulesText"),
+    extra: el("a", { class: "btn", href: CONFIG.TERMS_URL, target: "_blank", rel: "noopener", style: { marginTop: "12px" } }, icon("flag"), t("termsOfUse")),
+  });
+}
+
 // --- Data usage ---
 
 function dataPage(box) {
@@ -417,37 +703,19 @@ function dataPage(box) {
   );
 }
 
-// --- Language & theme ---
+// --- Language & theme (the old page; Settings now has a quick menu for each) ---
 
 function appearancePage(box) {
   box.append(
     card(t("language"),
-      radios("lang-settings", [["my", "မြန်မာ"], ["en", "English"]], getLang(), (v) => {
+      radios("lang-settings", LANGS, getLang(), (v) => {
         setLang(v);
         document.dispatchEvent(new Event("langchange"));
       })),
     card(t("theme"),
-      radios("theme", [["", t("themeSystem")], ["light", t("themeLight")], ["dark", t("themeDark")]],
-        localStorage.getItem("theme") || "", (v) => {
-          if (v) {
-            localStorage.setItem("theme", v);
-            document.documentElement.dataset.theme = v;
-          } else {
-            localStorage.removeItem("theme");
-            delete document.documentElement.dataset.theme;
-          }
-        })),
+      radios("theme", THEMES(), localStorage.getItem("theme") || "", applyTheme)),
     card(t("textSize"),
-      radios("textSize", [["", t("textNormal")], ["large", t("textLarge")], ["xlarge", t("textXLarge")]],
-        localStorage.getItem("textSize") || "", (v) => {
-          if (v) {
-            localStorage.setItem("textSize", v);
-            document.documentElement.dataset.textSize = v;
-          } else {
-            localStorage.removeItem("textSize");
-            delete document.documentElement.dataset.textSize;
-          }
-        })),
+      radios("textSize", TEXT_SIZES(), localStorage.getItem("textSize") || "", applyTextSize)),
   );
 }
 
