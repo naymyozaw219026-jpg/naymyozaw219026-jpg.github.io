@@ -59,6 +59,8 @@ export function initChatHeads() {
     if (e.target?.matches?.('input[type="file"]')) pickerUntil = Date.now() + 120000;
   }, true);
   document.addEventListener("systemsheet", () => (pickerUntil = Date.now() + 120000));
+  // kept ready: on the way out there is no time to wait for it (see goOutside)
+  navigator.serviceWorker?.ready?.then((reg) => (registration = reg)).catch(() => {});
   takeBack();   // (outside heads left from the last time the app was open)
 }
 
@@ -69,31 +71,33 @@ export function initChatHeads() {
 // the way out every head showing becomes a quiet notification (no sound: it popped up already), and
 // when the app is back those notifications go again (the heads inside are still there).
 // ---------------------------------------------------------------------
-const AWAY_MS = 1200;         // away this long (not just a quick look at something): the heads go outside
 const OUTSIDE = "chatHeadsOutside";
-let awayTimer = 0;
 let pickerUntil = 0;
+let registration = null;      // the service worker (shows the notifications)
 
 function onVisibility() {
-  clearTimeout(awayTimer);
   if (document.visibilityState === "hidden") {
-    if (isApk() && chatHeadsOn() && heads.size && Date.now() > pickerUntil) awayTimer = setTimeout(goOutside, AWAY_MS);
+    if (isApk() && chatHeadsOn() && heads.size && Date.now() > pickerUntil) goOutside();
   } else {
     pickerUntil = 0;
     takeBack();
   }
 }
 
-async function goOutside() {
-  if (document.visibilityState !== "hidden" || !heads.size) return;
+/**
+ * At once, while the page is still running: a phone may stop a hidden page within moments (Xiaomi:
+ * "idle" after 3 s), so nothing here waits (1.9.1 waited 1.2 s first — on a real phone that wait often
+ * never ended). Every notification is asked for straight away.
+ */
+function goOutside() {
+  if (!heads.size || !registration) return;
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
-  const reg = await navigator.serviceWorker?.getRegistration?.().catch(() => null);
-  if (!reg) return;
   const outside = [];
   for (const id of heads.keys()) {
     const c = getConversation(id);
     if (!c) continue;
-    const ok = await reg.showNotification(chatName(c), {
+    outside.push(id);
+    registration.showNotification(chatName(c), {
       body: state.me?.notify_preview === false ? t("newMessages").replace(/\s*↓$/, "") : preview(c),
       icon: (isGroup(c) ? c.photo_url : c.other_avatar_url) || "icons/icon-192.png",
       badge: "icons/badge-96.png",
@@ -102,8 +106,7 @@ async function goOutside() {
       silent: true,
       timestamp: Date.now(),
       data: { url: `#/chat/${id}`, callId: null },
-    }).then(() => true, () => false);
-    if (ok) outside.push(id);
+    }).catch(() => {});
   }
   localStorage.setItem(OUTSIDE, JSON.stringify(outside));
 }
@@ -118,7 +121,7 @@ async function takeBack() {
   }
   if (!Array.isArray(ids) || !ids.length) return;
   localStorage.removeItem(OUTSIDE);
-  const reg = await navigator.serviceWorker?.getRegistration?.().catch(() => null);
+  const reg = registration || await navigator.serviceWorker?.getRegistration?.().catch(() => null);
   for (const id of ids) {
     (await reg?.getNotifications({ tag: `chat-${id}` }).catch(() => null))?.forEach((n) => n.close());
   }
