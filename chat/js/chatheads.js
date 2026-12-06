@@ -53,6 +53,75 @@ export function initChatHeads() {
   onChatsChange(flush);
   window.addEventListener("hashchange", onRoute);
   onRoute();
+  document.addEventListener("visibilitychange", onVisibility);
+  // a file picker or a share sheet hides the app only for a moment: no heads outside for that
+  document.addEventListener("click", (e) => {
+    if (e.target?.matches?.('input[type="file"]')) pickerUntil = Date.now() + 120000;
+  }, true);
+  document.addEventListener("systemsheet", () => (pickerUntil = Date.now() + 120000));
+  takeBack();   // (outside heads left from the last time the app was open)
+}
+
+// ---------------------------------------------------------------------
+// Leaving the app (web 1.9.1): the heads go on outside, over other apps — like Messenger.
+// Inside the app a head is part of the page, so it went away with the app (Home button). The
+// Android app (APK 1.4.0) draws a head over other apps for each chat notification it shows; so on
+// the way out every head showing becomes a quiet notification (no sound: it popped up already), and
+// when the app is back those notifications go again (the heads inside are still there).
+// ---------------------------------------------------------------------
+const AWAY_MS = 1200;         // away this long (not just a quick look at something): the heads go outside
+const OUTSIDE = "chatHeadsOutside";
+let awayTimer = 0;
+let pickerUntil = 0;
+
+function onVisibility() {
+  clearTimeout(awayTimer);
+  if (document.visibilityState === "hidden") {
+    if (isApk() && chatHeadsOn() && heads.size && Date.now() > pickerUntil) awayTimer = setTimeout(goOutside, AWAY_MS);
+  } else {
+    pickerUntil = 0;
+    takeBack();
+  }
+}
+
+async function goOutside() {
+  if (document.visibilityState !== "hidden" || !heads.size) return;
+  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  const reg = await navigator.serviceWorker?.getRegistration?.().catch(() => null);
+  if (!reg) return;
+  const outside = [];
+  for (const id of heads.keys()) {
+    const c = getConversation(id);
+    if (!c) continue;
+    const ok = await reg.showNotification(chatName(c), {
+      body: state.me?.notify_preview === false ? t("newMessages").replace(/\s*↓$/, "") : preview(c),
+      icon: (isGroup(c) ? c.photo_url : c.other_avatar_url) || "icons/icon-192.png",
+      badge: "icons/badge-96.png",
+      tag: `chat-${id}`,
+      renotify: false,
+      silent: true,
+      timestamp: Date.now(),
+      data: { url: `#/chat/${id}`, callId: null },
+    }).then(() => true, () => false);
+    if (ok) outside.push(id);
+  }
+  localStorage.setItem(OUTSIDE, JSON.stringify(outside));
+}
+
+/** Back in the app: the heads outside go (their quiet notifications); the ones inside stay. */
+async function takeBack() {
+  let ids = [];
+  try {
+    ids = JSON.parse(localStorage.getItem(OUTSIDE) || "[]");
+  } catch {
+    // unreadable: nothing to take back
+  }
+  if (!Array.isArray(ids) || !ids.length) return;
+  localStorage.removeItem(OUTSIDE);
+  const reg = await navigator.serviceWorker?.getRegistration?.().catch(() => null);
+  for (const id of ids) {
+    (await reg?.getNotifications({ tag: `chat-${id}` }).catch(() => null))?.forEach((n) => n.close());
+  }
 }
 
 /** A new message from someone else in a chat that is not open (app.js). Shown once the chat list has it. */

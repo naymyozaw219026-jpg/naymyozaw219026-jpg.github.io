@@ -202,7 +202,9 @@ function showIntro() {
   const tips = localStorage.getItem("showTips");
   localStorage.setItem("seenVersion", CONFIG.APP_VERSION);
   localStorage.removeItem("showTips");
-  const key = tips ? "tips" : seen !== CONFIG.APP_VERSION ? "whatsNew" : null;
+  // (a small fix — 1.9.0 → 1.9.1 — is no news: only a new x.y shows it)
+  const minor = (v) => String(v || "").split(".").slice(0, 2).join(".");
+  const key = tips ? "tips" : minor(seen) !== minor(CONFIG.APP_VERSION) ? "whatsNew" : null;
   if (!key) return;
   setTimeout(() => {
     // not on top of a call, a ringing phone or another dialog

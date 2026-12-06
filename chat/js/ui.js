@@ -460,6 +460,7 @@ export function setBusy(button, busy) {
 /** Phone "share" sheet, or copy to the clipboard when sharing is not available. */
 export async function shareText(text, copiedMessage = t("copied")) {
   if (navigator.share) {
+    document.dispatchEvent(new Event("systemsheet"));   // (the app is hidden only for a moment: chatheads.js)
     try {
       await navigator.share({ text });
       return;
