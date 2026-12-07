@@ -11,6 +11,7 @@ import { $, el, avatar, personOf } from "./ui.js";
 import { t } from "./i18n.js";
 import { getConversation, chatName, onChatsChange } from "./chats.js";
 import { isGroup, groupAvatar } from "./groups.js";
+import { clearChatNotification, isNativeApp } from "./push.js";
 
 const MAX_HEADS = 4;
 const BALLOON_MS = 4000;      // the message next to a new head stays this long
@@ -26,19 +27,26 @@ export function setChatHeads(on) {
   if (!on) stopChatHeads();
 }
 
-// The Android app (Trusted Web Activity com.zaw.fitasocial) opens the site with this referrer;
+// The Android app 1.x (Trusted Web Activity com.zaw.fitasocial) opens the site with this referrer;
 // remembered for the session (a reload keeps it), never in the browser.
 if (document.referrer.startsWith("android-app://com.zaw.fitasocial")) sessionStorage.setItem("apk", "1");
-export const isApk = () => sessionStorage.getItem("apk") === "1";
+const isTwa = () => sessionStorage.getItem("apk") === "1";
+/** The Android app — 1.x (TWA) or 2.0 (Capacitor, web 1.10.4): chat heads over other apps too. */
+export const isApk = () => isTwa() || isNativeApp();
 
 /**
  * Asks the Android app (1.4.0 and later) to show chat heads over other apps — it asks Android for
  * "display over other apps" if needed — or to stop. An older app can't: "on" then opens the download
- * page (to get the new APK), "off" does nothing there.
+ * page (to get the new APK), "off" does nothing there. 2.0: the app opens fitachat:// links itself
+ * (its ChatHeadsActivity — the chat heads are its only Java, fita-chat-android PLAN.md §8).
  */
 export function tellApk(on) {
   if (!on && localStorage.getItem("apkHeads") !== "1") return;   // never switched on in the app
   if (on) localStorage.setItem("apkHeads", "1");
+  if (isNativeApp()) {
+    location.href = `fitachat://chat-heads?on=${on ? 1 : 0}`;
+    return;
+  }
   const fallback = on ? new URL("../fita/", location.href).href : location.href;
   location.href = `intent://chat-heads?on=${on ? 1 : 0}#Intent;scheme=fitachat;package=com.zaw.fitasocial;` +
     `S.browser_fallback_url=${encodeURIComponent(fallback)};end`;
@@ -77,7 +85,8 @@ let registration = null;      // the service worker (shows the notifications)
 
 function onVisibility() {
   if (document.visibilityState === "hidden") {
-    if (isApk() && chatHeadsOn() && heads.size && Date.now() > pickerUntil) goOutside();
+    // (1.x: through Chrome's notifications; 2.0 shows heads for messages that come while it is away)
+    if (isTwa() && chatHeadsOn() && heads.size && Date.now() > pickerUntil) goOutside();
   } else {
     pickerUntil = 0;
     takeBack();
@@ -146,6 +155,7 @@ function onRoute() {
   if (!id) return;
   removeHead(id);
   // its notifications on the phone are old news now (the Android app takes its chat head away too)
+  clearChatNotification(id);   // (Fita chat 2.0: the app's own notifications)
   navigator.serviceWorker?.getRegistration?.()
     .then((reg) => reg?.getNotifications({ tag: `chat-${id}` }))
     .then((list) => list?.forEach((n) => n.close()))

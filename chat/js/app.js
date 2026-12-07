@@ -33,6 +33,7 @@ const TABS = ["chats", "calls", "contacts", "profile"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 let navigatedInApp = false;
 let servicesRunning = false;
+let meLoading = false;   // setSession is loading the profile of the login
 
 function go(hash, { replace = false } = {}) {
   if (location.hash === hash) route();
@@ -66,6 +67,8 @@ function route() {
     else auth.showLogin();
     return;
   }
+  // (logged in, the profile still loading: setSession shows the page once it is there — not "pick a username")
+  if (meLoading) return;
   if (!state.me?.username) {   // a Google account that has not picked a username yet
     if (page !== "username") return go("#/username", { replace: true });
     show("username");
@@ -154,10 +157,13 @@ async function setSession(session) {
     route();
     return;
   }
+  meLoading = true;
   try {
     await loadMe();
   } catch (error) {
     toast(errorText(error), 6000);
+  } finally {
+    meLoading = false;
   }
   if (!state.me) {
     toast(t("errNoProfile"), 8000);
@@ -251,6 +257,27 @@ function hideSplash() {
   setTimeout(() => splash.remove(), 400);
 }
 
+/**
+ * Fita chat 2.0, the Android app (Capacitor): a Chat ID link / QR code (…/chat/#/id/123456789) opens the
+ * app — the app gives its address here (the app always starts at the start page). Nothing in a browser.
+ */
+function openAppLinks() {
+  const app = window.Capacitor?.Plugins?.App;
+  if (!app) return;
+  const open = (url) => {
+    try {
+      const hash = new URL(url).hash;
+      if (!hash.startsWith("#/")) return;
+      if (!state.me) sessionStorage.setItem("afterLogin", hash);   // still starting / not logged in: right after
+      else if (hash !== location.hash) location.hash = hash;
+    } catch {
+      // not an address: nothing to open
+    }
+  };
+  app.getLaunchUrl?.().then((launch) => launch?.url && open(launch.url)).catch(() => {});
+  app.addListener?.("appUrlOpen", (event) => open(event?.url));
+}
+
 /** After "Continue with Google": remove ?code=... from the address, report errors. */
 function tidyAuthRedirect() {
   const params = new URLSearchParams(location.search);
@@ -300,6 +327,7 @@ async function boot() {
   profile.initProfile();
   groups.initGroups();
   qr.initQr();
+  openAppLinks();
   accounts.initAccounts();
   initStories();
   initChatHeads();

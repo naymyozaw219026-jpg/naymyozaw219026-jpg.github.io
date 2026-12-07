@@ -13,11 +13,11 @@ import { t, getLang, setLang } from "./i18n.js";
 import { uploadAvatar, removeOldAvatars, removeMediaFiles, clearUrlCache } from "./media.js";
 import {
   pushState, enablePush, disablePush, installApp, canInstall, isStandalone, isIos, onLogout,
-  sendTestNotification, checkForUpdate, notifyRating,
+  sendTestNotification, checkForUpdate, notifyRating, myPushEndpoint, isNativeApp,
 } from "./push.js";
 import { refreshPresence } from "./presence.js";
 import { soundsOn, vibrationOn, ringtoneChoice, messageSoundChoice, previewSound, stopPreview } from "./sounds.js";
-import { privacyLink, googleReady, startGoogle } from "./auth.js";
+import { privacyLink, googleReady, startGoogle, appGoogle } from "./auth.js";
 import { shareMyUsername, openChatWith } from "./contacts.js";
 import { chatHeadsOn, setChatHeads, isApk, tellApk } from "./chatheads.js";
 import { openSwitcher, savedAccounts, otherAccounts, logoutCurrent, accountGone } from "./accounts.js";
@@ -602,8 +602,7 @@ async function logoutOtherDevices() {
   try {
     const { error } = await sb.auth.signOut({ scope: "others" });
     if (error) throw error;
-    const registration = await navigator.serviceWorker?.getRegistration?.().catch(() => null);
-    const mine = (await registration?.pushManager?.getSubscription().catch(() => null))?.endpoint || "";
+    const mine = await myPushEndpoint();   // (this phone's: a browser's subscription or the app's FCM token)
     const { data } = await sb.from("push_subscriptions").select("endpoint");
     await Promise.all((data || []).filter((s) => s.endpoint !== mine)
       .map((s) => rpc("remove_push_subscription", { p_endpoint: s.endpoint }).catch(() => {})));
@@ -1032,6 +1031,14 @@ function linkedPage(box) {
 
 /** Google for this account too: Google's page, then back here (app.js says "linked"). */
 async function linkGoogle() {
+  // Fita chat 2.0, the Android app: Android's own Google sign-in, no page to leave (web 1.10.4)
+  if (isNativeApp()) {
+    if (!(await appGoogle("link"))) return;
+    await sb.auth.refreshSession().catch(() => {});   // (the login now knows its Google)
+    toast(t("linkedGoogleDone"), 6000);
+    refreshPage("linked");
+    return;
+  }
   // on the Myanmar bridge Google answers the app itself (its usual way back, supabase.co, is blocked)
   if (usingBridge()) return startGoogle("link");
   sessionStorage.setItem("linkingGoogle", "1");

@@ -60,7 +60,14 @@ window.addEventListener("appinstalled", () => {
   document.dispatchEvent(new Event("installchange"));
 });
 
-export const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+/** Fita chat 2.0, the Android app (Capacitor — fita-chat-android): the web app inside the app's own WebView. */
+export const isNativeApp = () => /FitaAndroid\//.test(navigator.userAgent);
+/** One of the app's Capacitor plugins (npm — fita-chat-android PLAN.md §8): "PushNotifications"
+ *  (@capacitor/push-notifications) or "SocialLogin" (@capgo/capacitor-social-login); null in a browser
+ *  (and in an app built before it had it). */
+export const appPlugin = (name) => (isNativeApp() && window.Capacitor?.isPluginAvailable?.(name) && window.Capacitor.Plugins?.[name]) || null;
+const appPush = () => appPlugin("PushNotifications");
+export const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true || isNativeApp();
 export const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 /** Opened inside Messenger / Facebook / Instagram / LINE / KakaoTalk / Telegram …: their own little
  *  browser can't add apps to the Home Screen (same test as the download page). */
@@ -116,12 +123,122 @@ function iosSteps() {
 // Push notifications
 // ---------------------------------------------------------------------
 
+// --- Fita chat 2.0 (the Android app): FCM instead of Web Push (a WebView has none) — web 1.10.4 ---
+// @capacitor/push-notifications (fita-chat-android PLAN.md §8). The app's FCM token is saved like a
+// browser's subscription, as the endpoint "fcm:<token>" (send-push sends those over FCM; logging out /
+// "remove device" clear them the same way). Android shows the notifications itself (FCM "notification"
+// messages: the app's icon and name, no website address); the open app shows nothing extra (like sw.js).
+let appPermission = "prompt";   // the app's notification permission, as last asked (for the banner)
+let appToken = "";
+let tokenWaiters = [];
+
+async function appPermissionNow() {
+  try {
+    const answer = (await appPush().checkPermissions())?.receive;
+    appPermission = answer === "granted" || answer === "denied" ? answer : "prompt";   // ("prompt-with-rationale": ask again)
+  } catch {
+    // (as last time)
+  }
+  return appPermission;
+}
+
+/** The app's FCM token: register() answers with a "registration" event. */
+function appTokenNow() {
+  if (appToken) return Promise.resolve(appToken);
+  return new Promise((resolve, reject) => {
+    tokenWaiters.push({ resolve, reject });
+    setTimeout(() => reject(new Error("no FCM token")), 15000);
+    appPush().register().catch(reject);
+  });
+}
+
+async function appEndpoint() {
+  return `fcm:${await appTokenNow()}`;
+}
+
+async function saveAppToken() {
+  await rpc("save_push_subscription", { p_endpoint: await appEndpoint(), p_p256dh: "", p_auth: "", p_user_agent: navigator.userAgent });
+}
+
+/** A tapped notification: its page (a chat, a call); before logging in, right after it (app.js). */
+function openFromNotification(hash) {
+  if (typeof hash !== "string" || !hash.startsWith("#/")) return;
+  if (!state.me) sessionStorage.setItem("afterLogin", hash);
+  else if (hash !== location.hash) location.hash = hash;
+}
+
+/** The app's two notification channels (Android › Settings › Apps › Fita chat › Notifications), in the
+ *  app's language; APK 1.4.0's (Chrome's) old channels go. */
+async function makeAppChannels() {
+  const push = appPush();
+  await push.createChannel({ id: "messages", name: t("channelMessages"), description: t("channelMessagesSub"), importance: 4, visibility: 0, vibration: true });
+  await push.createChannel({ id: "calls", name: t("channelCalls"), description: t("channelCallsSub"), importance: 5, visibility: 1, vibration: true });
+  const { channels = [] } = await push.listChannels();
+  await Promise.all(channels.filter((c) => !["messages", "calls"].includes(c.id)).map((c) => push.deleteChannel({ id: c.id })));
+}
+
+if (isNativeApp()) {
+  setTimeout(() => {
+    const push = appPush();
+    if (!push) return;
+    // the permission first (the "turn on notifications" banner depends on it)
+    appPermissionNow().then(() => document.dispatchEvent(new Event("installchange")));
+    makeAppChannels().catch(() => {});
+    push.addListener("registration", ({ value } = {}) => {
+      const changed = Boolean(appToken) && value !== appToken;
+      appToken = value || "";
+      tokenWaiters.forEach((w) => (appToken ? w.resolve(appToken) : w.reject(new Error("no FCM token"))));
+      tokenWaiters = [];
+      // FCM gave the app a new token: from now on notifications go there
+      if (changed && state.session && appPermission === "granted" && localStorage.getItem("pushWanted") !== "0") saveAppToken().catch(() => {});
+    });
+    push.addListener("registrationError", ({ error } = {}) => {
+      tokenWaiters.forEach((w) => w.reject(new Error(error || "no FCM token")));
+      tokenWaiters = [];
+    });
+    push.addListener("pushNotificationActionPerformed", ({ notification } = {}) => openFromNotification(notification?.data?.url));
+    // the open app: messages and calls show in it already; only the test is said
+    push.addListener("pushNotificationReceived", (notification = {}) => {
+      if (notification.data?.type === "test") toast(notification.data.body || notification.body || "", 5000);
+    });
+  }, 0);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && appPush()) appPermissionNow();   // (maybe changed in Android's settings)
+  });
+  document.addEventListener("langchange", () => appPush() && makeAppChannels().catch(() => {}));
+}
+
+/** This phone's notification address (Settings › Log out other devices keeps it). */
+export async function myPushEndpoint() {
+  if (appPush()) return appEndpoint().catch(() => "");
+  const reg = await swReady;
+  return (await reg?.pushManager?.getSubscription().catch(() => null))?.endpoint || "";
+}
+
+/** A chat was opened: its notification on this phone is old news (the Android app's: FCM puts them up
+ *  with the tag "chat-<id>" and the number 0). */
+export function clearChatNotification(conversationId) {
+  appPush()?.removeDeliveredNotifications({ notifications: [{ id: 0, tag: `chat-${conversationId}` }] }).catch(() => {});
+}
+
 export function pushSupported() {
+  if (appPush()) return true;
   return Boolean(registration) && "PushManager" in window && "Notification" in window;
+}
+
+/** "default" | "granted" | "denied" — the notification permission, like Notification.permission. */
+function permissionNow() {
+  if (appPush()) return appPermission === "prompt" ? "default" : appPermission;
+  return typeof Notification === "undefined" ? "denied" : Notification.permission;
 }
 
 /** "unsupported" | "denied" | "on" | "off" */
 export async function pushState() {
+  if (appPush()) {
+    const permission = await appPermissionNow();
+    if (permission === "denied") return "denied";
+    return permission === "granted" && localStorage.getItem("pushWanted") !== "0" ? "on" : "off";
+  }
   await swReady;
   if (!pushSupported()) return "unsupported";
   if (Notification.permission === "denied") return "denied";
@@ -164,6 +281,28 @@ async function saveSubscription(sub) {
 }
 
 export async function enablePush() {
+  if (appPush()) {
+    let permission = "denied";
+    try {
+      const answer = (await appPush().requestPermissions())?.receive;   // (Android 13+ asks; older: allowed)
+      permission = answer === "granted" ? "granted" : answer === "denied" ? "denied" : "prompt";
+    } catch {
+      // (refused)
+    }
+    appPermission = permission;
+    if (permission !== "granted") {
+      toast(t("pushDenied"), 6000);
+      return false;
+    }
+    try {
+      await saveAppToken();
+      localStorage.setItem("pushWanted", "1");
+      return true;
+    } catch (error) {
+      toast(t("errGeneric", { msg: error.message || error }), 6000);
+      return false;
+    }
+  }
   await swReady;
   if (!pushSupported()) {
     toast(isIos() && !isStandalone() ? t("pushIosInstallFirst") : t("pushUnsupported"), 6000);
@@ -185,6 +324,12 @@ export async function enablePush() {
 }
 
 export async function disablePush() {
+  if (appPush()) {
+    const endpoint = await appEndpoint().catch(() => "");
+    if (endpoint) await rpc("remove_push_subscription", { p_endpoint: endpoint }).catch(() => {});
+    localStorage.setItem("pushWanted", "0");
+    return;
+  }
   await swReady;
   const sub = registration ? await registration.pushManager.getSubscription() : null;
   if (sub) {
@@ -196,6 +341,12 @@ export async function disablePush() {
 
 /** After logging in: make sure this phone's notifications go to the person now logged in. */
 export async function onLogin() {
+  if (appPush()) {
+    // (Android 12 and older: allowed from the start — notifications work without a question)
+    if (await appPermissionNow() !== "granted" || localStorage.getItem("pushWanted") === "0") return;
+    await saveAppToken().catch(() => {});   // (try again next time)
+    return;
+  }
   await swReady;
   if (!pushSupported() || Notification.permission !== "granted" || localStorage.getItem("pushWanted") === "0") return;
   try {
@@ -207,6 +358,12 @@ export async function onLogin() {
 
 /** Before logging out: stop sending this person's notifications to this phone. */
 export async function onLogout() {
+  if (appPush()) {
+    const endpoint = await appEndpoint().catch(() => "");
+    if (endpoint) await rpc("remove_push_subscription", { p_endpoint: endpoint }).catch(() => {});
+    appPush().removeAllDeliveredNotifications().catch(() => {});   // (the last person's notifications go too)
+    return;
+  }
   await swReady;
   const sub = registration ? await registration.pushManager.getSubscription() : null;
   if (sub) await rpc("remove_push_subscription", { p_endpoint: sub.endpoint }).catch(() => {});
@@ -256,7 +413,7 @@ const dismissed = (name) => localStorage.getItem(`dismiss:${name}`) === "1";
 export function renderBanners(container) {
   if (!container) return;
   const items = [];
-  if (pushSupported() && Notification.permission === "default" && !dismissed("push")) {
+  if (pushSupported() && permissionNow() === "default" && !dismissed("push")) {
     items.push(banner("bell", t("bannerPushTitle"), t("bannerPushText"), t("turnOn"), "push", async () => {
       await enablePush();
       renderBanners(container);

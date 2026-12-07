@@ -4,7 +4,7 @@ import { CONFIG } from "./config.js";
 import { $, $$, el, errorText, initPasswordEyes, alertDialog, setBusy, toast, isNetworkError } from "./ui.js";
 import { t } from "./i18n.js";
 import { uploadAvatar } from "./media.js";
-import { canInstall, installApp, isStandalone } from "./push.js";
+import { canInstall, installApp, isStandalone, isNativeApp, appPlugin } from "./push.js";
 import { renderLoginAccounts } from "./accounts.js";
 
 const USERNAME = /^[a-z0-9_]{3,20}$/;
@@ -303,10 +303,11 @@ function authErrorText(error) {
  * Google login can be offered here: the app allows it and Supabase has it switched on (asked once in a
  * while, remembered). On the Myanmar bridge the app also needs its Google client ID: Google's usual
  * way back goes through supabase.co, which some providers block there, so Google answers the app
- * itself instead (startGoogle — GOOGLE-LOGIN-PLAN.md §5).
+ * itself instead (startGoogle — GOOGLE-LOGIN-PLAN.md §5). Google refuses its login page inside an app's
+ * WebView: Fita chat 2.0 (the Android app) asks Android instead (appGoogle — web 1.10.4).
  */
 export const googleReady = () => CONFIG.GOOGLE_LOGIN && localStorage.getItem("googleOn") === "1" &&
-  (!usingBridge() || Boolean(CONFIG.GOOGLE_CLIENT_ID));
+  (isNativeApp() ? Boolean(appPlugin("SocialLogin") && CONFIG.GOOGLE_CLIENT_ID) : !usingBridge() || Boolean(CONFIG.GOOGLE_CLIENT_ID));
 
 function showGoogleButtons() {
   const show = () => $$(".google-area").forEach((area) => (area.hidden = !googleReady()));
@@ -323,6 +324,7 @@ function showGoogleButtons() {
 }
 
 async function googleLogin() {
+  if (isNativeApp()) return appGoogle("login");   // (app.js — onAuthStateChange — opens the chats)
   if (usingBridge()) return startGoogle("login");
   const { error } = await sb.auth.signInWithOAuth({
     provider: "google",
@@ -357,6 +359,50 @@ export async function startGoogle(mode) {
   location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params}`);
 }
 
+const sha256Hex = async (text) => hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+const googleErrorText = (error) => {
+  const taken = error.code === "identity_already_exists" || /already linked/i.test(error.message || "");
+  return taken ? t("googleTaken") : isNetworkError(error) ? errorText(error) : t("errGeneric", { msg: error.message || "" });
+};
+
+let socialReady = null;
+
+/**
+ * Google in Fita chat 2.0, the Android app (web 1.10.4): the app's plugin @capgo/capacitor-social-login asks
+ * Android (the phone's Google accounts, no web page) for Google's ID token for our web client ID (the
+ * Android clients — package + SHA-1 — in the same Google Cloud project let the app ask). The token goes to
+ * Supabase like on the bridge (the nonce: Google gets its hash, Supabase the half kept here).
+ * mode: "login" (login page) or "link" (Settings › Linked accounts). True when it worked.
+ */
+export async function appGoogle(mode) {
+  const social = appPlugin("SocialLogin");
+  const nonce = hex(crypto.getRandomValues(new Uint8Array(24)));
+  let token = "";
+  try {
+    socialReady ||= social.initialize({ google: { webClientId: CONFIG.GOOGLE_CLIENT_ID } });
+    await socialReady.catch((error) => {
+      socialReady = null;   // (tried again next time)
+      throw error;
+    });
+    const answer = await social.login({ provider: "google", options: { nonce: await sha256Hex(nonce) } });
+    token = answer?.result?.idToken || "";
+  } catch (error) {
+    if (error?.code !== "USER_CANCELLED") toast(t("errGoogleAgain"), 6000);   // (closed the account list: nothing to say)
+    return false;
+  }
+  if (!token) {
+    toast(t("errGoogleAgain"), 6000);
+    return false;
+  }
+  const credentials = { provider: "google", token, nonce };
+  const { error } = mode === "link" ? await sb.auth.linkIdentity(credentials) : await sb.auth.signInWithIdToken(credentials);
+  if (error) {
+    toast(googleErrorText(error), 8000);
+    return false;
+  }
+  return true;
+}
+
 /**
  * Back from Google on the bridge (app.js boot, before the app opens): log in with the token, or link
  * it to the account logged in now. Returns { mode, session } — session: the login to go on with
@@ -387,8 +433,7 @@ export async function finishGoogle(current) {
   const credentials = { provider: "google", token: googleAnswer.token, nonce: way.nonce };
   const { data, error } = way.mode === "link" ? await sb.auth.linkIdentity(credentials) : await sb.auth.signInWithIdToken(credentials);
   if (error) {
-    const taken = error.code === "identity_already_exists" || /already linked/i.test(error.message || "");
-    toast(taken ? t("googleTaken") : isNetworkError(error) ? errorText(error) : t("errGeneric", { msg: error.message || "" }), 8000);
+    toast(googleErrorText(error), 8000);
     return result;
   }
   result.session = data?.session || null;
