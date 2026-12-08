@@ -31,10 +31,11 @@
 <p class="lang"><a href="#en">English</a> <a href="#my">မြန်မာ</a></p>
 
 <article id="en" lang="en" data-policy-lang="en">
-<p class="updated">Last updated: December 6, 2026</p>
-<p>This policy is for <b>Fita chat</b>, a private chat and call app for one family: the Android app and the web app at
+<p class="updated">Last updated: December 9, 2026</p>
+<p>This policy is for <b>Fita chat</b>, a chat and call app for family and friends: the Android app (from Google Play or
+our download page) and the web app at
 <a href="https://naymyozaw219026-jpg.github.io/chat/">https://naymyozaw219026-jpg.github.io/chat/</a>.
-You need a sign-up code from the app owner to create an account.</p>
+You can create an account with a username and password, or with Google.</p>
 
 <h2>Information we collect and why</h2>
 <ul>
@@ -42,7 +43,7 @@ You need a sign-up code from the app owner to create an account.</p>
     Every account also gets a <b>Chat ID</b> (a 9-digit number made by the server, which never changes): other people can
     see it and find you by it, like by your username. You choose who can see your phone number (everyone, the people you
     have written to, or only you); people you block never see it. Your password is stored only as a secure hash by our
-    login service. We use this to create your account and let your family find you by username or Chat ID.</li>
+    login service. We use this to create your account and let people you know find you by username or Chat ID.</li>
   <li><b>Google sign-in</b> (only if you use it): the email address and name of your Google account, which Google
     gives us when you log in with Google. We never see your Google password.</li>
   <li><b>Messages, photos and videos:</b> what you send in a chat, and whether it has been read. They are stored so the two
@@ -51,8 +52,14 @@ You need a sign-up code from the app owner to create an account.</p>
     straight between the two phones, or through a relay server when a direct connection is not possible. Calls are
     <b>never recorded or stored</b>.</li>
   <li><b>Online status:</b> when you were last online. You can hide it in Settings → Show when I'm online.</li>
-  <li><b>Notifications:</b> if you turn them on, a technical address from your browser's notification service, so we can
-    send you notifications about new messages and calls.</li>
+  <li><b>Notifications:</b> if you turn them on, a technical address from your browser's notification service — in the
+    Android app, a notification token from Google's Firebase Cloud Messaging — so we can send you notifications about new
+    messages and calls, and show incoming calls on your phone.</li>
+  <li><b>Password reset:</b> if you forget your password, we send a 6-digit code to the Gmail address of the Google account
+    linked to your Fita account. The code works once, for 10 minutes, and we store it only as a secure hash.</li>
+  <li><b>Reports and blocks:</b> if you report a person or a message, the reason, your note (if you write one) and a copy
+    of the reported message go to the app owner, who checks them; the person is not told. We also keep the list of
+    people you have blocked.</li>
   <li><b>Ratings:</b> if you rate the app (Me → Rate the app), your stars, your words (if you write any), your name and the
     app version. Only the app owner sees them, to make the app better. You can change your rating; it is deleted with
     your account.</li>
@@ -72,6 +79,8 @@ no tracking.</p>
 notifications only if you want them. The camera is also used to scan a QR code — only while you scan; the picture is
 not saved or sent anywhere. On Android, the app asks to "display over other apps" only if you want chat heads (round
 pictures of new messages shown over other apps). You can turn any of these off in your phone's settings at any time.</p>
+<p>In the Android app, when you save a photo or video (or turn on Settings → Data Usage → Save to Gallery automatically),
+it goes into a "Fita chat" album on your phone. The app does not ask to read your other photos.</p>
 
 <h2>Where your data is stored and who can see it</h2>
 <ul>
@@ -83,13 +92,15 @@ pictures of new messages shown over other apps). You can turn any of these off i
 
 <h2>Sharing</h2>
 <p>We never sell your data or share it for advertising. We only use these services to run the app, and they process
-data only for that: Supabase (database, storage, login), Google (only if you log in with Google), GitHub Pages (hosts the app's files), your browser's
-notification service (for example Google, for Chrome), a call relay service when one is needed, and Cloudflare (only on phones that
-cannot reach Supabase directly, for example in Myanmar: it passes the app's requests on to Supabase and keeps nothing).</p>
+data only for that: Supabase (database, storage, login), Google (sign-in with Google; Firebase Cloud Messaging for the
+Android app's notifications and calls; Gmail to send password reset codes), GitHub Pages (hosts the app's files), your
+browser's notification service (for example Google, for Chrome), a call relay service when one is needed (Cloudflare or
+Metered), and Cloudflare (only on phones that cannot reach Supabase directly, for example in Myanmar: it passes the app's
+requests on to Supabase and keeps nothing).</p>
 
 <h2>Keeping and deleting your data</h2>
 <p>We keep your data while your account exists. Photos and videos are deleted after 30 days.</p>
-<p>To delete your account, open the app and go to <b>Me → Security &amp; Privacy → Delete account</b>. This
+<p>To delete your account, open the app and go to <b>Profile → Privacy &amp; Security → Delete account</b>. This
 immediately and permanently deletes your account, profile and photo, your chats (also for the other person), messages,
 the photos and videos you sent, your call history, your rating and notification settings. If you can't open the app, see
 <a href="https://naymyozaw219026-jpg.github.io/fita/delete-account/">how to ask us to delete your account</a>.</p>
@@ -100,7 +111,7 @@ the photos and videos you sent, your call history, your rating and notification 
 <h2>Changes</h2>
 <p>If this policy changes, the new version will appear here with a new date.</p>
 
-<h2>Contact</h2>
+<h2 id="contact">Contact</h2>
 <p>Questions? Email <a href="mailto:naymyozaw219026@gmail.com">naymyozaw219026@gmail.com</a></p>
 </article>
 
@@ -108,16 +119,17 @@ the photos and videos you sent, your call history, your rating and notification 
 
 <article id="my" lang="my" data-policy-lang="my">
 <h2 style="font-size:22px" data-app-skip>Privacy policy (မြန်မာ)</h2>
-<p class="updated">နောက်ဆုံးပြင်ဆင်ချိန်: 2026 ဒီဇင်ဘာ 6</p>
-<p>ဒီ policy က မိသားစုအတွက် chat နဲ့ ဖုန်းခေါ် app ဖြစ်တဲ့ <b>Fita chat</b> (Android app နဲ့
+<p class="updated">နောက်ဆုံးပြင်ဆင်ချိန်: 2026 ဒီဇင်ဘာ 9</p>
+<p>ဒီ policy က မိသားစုနဲ့ သူငယ်ချင်းတွေအတွက် chat နဲ့ ဖုန်းခေါ် app ဖြစ်တဲ့ <b>Fita chat</b> (Google Play ဒါမှမဟုတ်
+download စာမျက်နှာက Android app နဲ့
 <a href="https://naymyozaw219026-jpg.github.io/chat/">https://naymyozaw219026-jpg.github.io/chat/</a> web app) အတွက်ပါ။
-အကောင့်ဖွင့်ဖို့ app ပိုင်ရှင်ဆီက sign-up code လိုပါတယ်။</p>
+Username နဲ့ password (သို့) Google နဲ့ အကောင့်ဖွင့်လို့ ရပါတယ်။</p>
 
 <h2>ဘာတွေ သိမ်းလဲ၊ ဘာကြောင့်လဲ</h2>
 <ul>
   <li><b>အကောင့်:</b> username၊ နာမည်၊ password၊ ထည့်ရင် ဖုန်းနံပါတ်နဲ့ profile ဓာတ်ပုံ။ အကောင့်တိုင်းမှာ server က ထုတ်ပေးတဲ့
     <b>Chat ID</b> (ဂဏန်း ၉ လုံး၊ ဘယ်တော့မှ မပြောင်း) လည်း ရှိပါတယ် — တခြားသူတွေ မြင်ရပြီး username လိုပဲ အဲဒါနဲ့ ရှာလို့ရပါတယ်။
-    Password ကို login service က လုံခြုံတဲ့ hash အဖြစ်ပဲ သိမ်းပါတယ်။ အကောင့်ဖွင့်ဖို့နဲ့ မိသားစုက username (သို့) Chat ID နဲ့
+    Password ကို login service က လုံခြုံတဲ့ hash အဖြစ်ပဲ သိမ်းပါတယ်။ အကောင့်ဖွင့်ဖို့နဲ့ သိတဲ့သူတွေက username (သို့) Chat ID နဲ့
     ရှာတွေ့ဖို့ သုံးပါတယ်။ ဖုန်းနံပါတ်ကို ဘယ်သူ မြင်ရမလဲ (လူတိုင်း / ကိုယ် စာပို့ဖူးသူ / ကိုယ်ပဲ) ကိုယ်တိုင် ရွေးလို့ရပြီး
     Block ထားသူကတော့ ဘယ်တော့မှ မမြင်ရပါ။</li>
   <li><b>Google နဲ့ ဝင်ရင်</b> (သုံးမှ): Google က ပေးတဲ့ ခင်ဗျား Google အကောင့်ရဲ့ email နဲ့ နာမည်။ Google password ကို
@@ -128,7 +140,12 @@ the photos and videos you sent, your call history, your rating and notification 
     အသံနဲ့ ရုပ်ပုံက ဖုန်းနှစ်လုံးကြား တိုက်ရိုက် (မရရင် relay server ကနေ) သွားပါတယ်။ Call တွေကို
     <b>ဘယ်တော့မှ အသံ/ဗီဒီယို မှတ်တမ်း မတင်ပါ</b>။</li>
   <li><b>Online အခြေအနေ:</b> နောက်ဆုံး online ဖြစ်ခဲ့ချိန်။ Settings → Online ပြမယ် မှာ ဖျောက်ထားလို့ရပါတယ်။</li>
-  <li><b>Notification:</b> ဖွင့်ထားရင် notification ပို့ဖို့ browser ရဲ့ notification service လိပ်စာ။</li>
+  <li><b>Notification:</b> ဖွင့်ထားရင် notification ပို့ဖို့ browser ရဲ့ notification service လိပ်စာ — Android app မှာတော့
+    Google ရဲ့ Firebase Cloud Messaging က ပေးတဲ့ notification token။ စာ / call အသစ် အကြောင်းကြားဖို့နဲ့ ဖုန်းဝင်ရင် ပြဖို့ပါ။</li>
+  <li><b>Password ပြန်ယူခြင်း:</b> Password မေ့ရင် Fita အကောင့်နဲ့ ချိတ်ထားတဲ့ Google အကောင့်ရဲ့ Gmail ကို ဂဏန်း ၆ လုံး code
+    ပို့ပါတယ်။ Code က ၁၀ မိနစ်အတွင်း တစ်ခါပဲ သုံးလို့ရပြီး လုံခြုံတဲ့ hash အဖြစ်ပဲ သိမ်းပါတယ်။</li>
+  <li><b>Report နဲ့ Block:</b> တစ်ယောက်ယောက် (သို့) စာတစ်စောင်ကို Report လုပ်ရင် အကြောင်းရင်း၊ ရေးတဲ့စာ (ရေးမှ) နဲ့ အဲဒီစာရဲ့
+    မိတ္တူကို app ပိုင်ရှင်ဆီ ပို့ပြီး စစ်ပါတယ်၊ တစ်ဖက်လူကို မသိစေပါ။ ကိုယ် Block ထားတဲ့သူ စာရင်းကိုလည်း သိမ်းပါတယ်။</li>
   <li><b>အမှတ်ပေးချက်:</b> App ကို အမှတ်ပေးရင် (ကျွန်ုပ် → App ကို အမှတ်ပေးမယ်) ကြယ်၊ ရေးတဲ့စာ (ရေးမှ)၊ နာမည်နဲ့ app version။
     App ကို ပိုကောင်းအောင် app ပိုင်ရှင်ပဲ ကြည့်ပါတယ်။ ပြန်ပြင်လို့ရပြီး အကောင့်ဖျက်ရင် ပါ ပျက်ပါတယ်။</li>
   <li><b>Device များ (login):</b> အကောင့် ဝင်ထားတဲ့ နေရာတိုင်းရဲ့ device အမျိုးအစားနဲ့ model (ဥပမာ "Android 15 · 24090RA29G")၊
@@ -146,6 +163,8 @@ the photos and videos you sent, your call history, your rating and notification 
 QR ကုဒ် scan ဖတ်ဖို့လည်း camera ကို သုံးပါတယ် — scan ဖတ်နေချိန်ပဲ သုံးပြီး ပုံ မသိမ်း၊ ဘယ်ကိုမှ မပို့ပါ။ Android မှာ chat heads
 (message အသစ်ရဲ့ ပုံအဝိုင်းကို တခြား app တွေပေါ်မှာ ပြတာ) လိုချင်မှ "အခြား app တွေပေါ်မှာ ပြခွင့်" တောင်းပါတယ်။
 ဖုန်းရဲ့ Settings မှာ အချိန်မရွေး ပိတ်လို့ရပါတယ်။</p>
+<p>Android app မှာ ဓာတ်ပုံ / ဗီဒီယို save လုပ်ရင် (သို့) Settings → Data Usage → Gallery ထဲ အလိုလို သိမ်းမယ် ကို ဖွင့်ထားရင်
+ဖုန်းထဲက "Fita chat" album ထဲ သိမ်းပါတယ်။ ဖုန်းထဲက တခြား ဓာတ်ပုံတွေကို ဖတ်ခွင့် မတောင်းပါ။</p>
 
 <h2>Data ဘယ်မှာ သိမ်းလဲ၊ ဘယ်သူ မြင်လဲ</h2>
 <ul>
@@ -157,13 +176,14 @@ QR ကုဒ် scan ဖတ်ဖို့လည်း camera ကို သု�
 
 <h2>မျှဝေခြင်း</h2>
 <p>Data ကို ဘယ်တော့မှ မရောင်းပါ၊ ကြော်ငြာအတွက် မမျှဝေပါ။ App အလုပ်လုပ်ဖို့ ဒီ service တွေကိုပဲ သုံးပါတယ်: Supabase
-(database၊ ဖိုင်၊ login)၊ Google (Google နဲ့ ဝင်မှ)၊ GitHub Pages (app ဖိုင်တွေ တင်ထားတဲ့နေရာ)၊ browser ရဲ့ notification service (ဥပမာ Chrome အတွက်
-Google)၊ လိုအပ်ရင် call relay service၊ Cloudflare (Supabase ကို တိုက်ရိုက် မရောက်နိုင်တဲ့ ဖုန်းတွေမှာပဲ — ဥပမာ မြန်မာ —
+(database၊ ဖိုင်၊ login)၊ Google (Google နဲ့ ဝင်တာ၊ Android app ရဲ့ notification နဲ့ call အတွက် Firebase Cloud Messaging၊
+password reset code ပို့ဖို့ Gmail)၊ GitHub Pages (app ဖိုင်တွေ တင်ထားတဲ့နေရာ)၊ browser ရဲ့ notification service (ဥပမာ Chrome အတွက်
+Google)၊ လိုအပ်ရင် call relay service (Cloudflare သို့မဟုတ် Metered)၊ Cloudflare (Supabase ကို တိုက်ရိုက် မရောက်နိုင်တဲ့ ဖုန်းတွေမှာပဲ — ဥပမာ မြန်မာ —
 app ရဲ့ request တွေကို Supabase ဆီ ဖြတ်ပို့ပေးရုံ၊ ဘာမှ မသိမ်း)။</p>
 
 <h2>သိမ်းထားချိန်နဲ့ ဖျက်ခြင်း</h2>
 <p>အကောင့်ရှိနေသရွေ့ သိမ်းထားပါတယ်။ ဓာတ်ပုံ/ဗီဒီယိုကို ရက် ၃၀ ကြာရင် ဖျက်ပါတယ်။</p>
-<p>အကောင့်ဖျက်ရန်: app ထဲမှာ <b>ကျွန်ုပ် → လုံခြုံရေး နဲ့ Privacy → အကောင့် ဖျက်မယ်</b>။ အကောင့်၊ profile နဲ့ ဓာတ်ပုံ၊
+<p>အကောင့်ဖျက်ရန်: app ထဲမှာ <b>Profile → Privacy &amp; Security → အကောင့် ဖျက်မယ်</b>။ အကောင့်၊ profile နဲ့ ဓာတ်ပုံ၊
 chat တွေ (တစ်ဖက်လူဆီကပါ)၊ စာတွေ၊ ကိုယ်ပို့ထားတဲ့ ဓာတ်ပုံ/ဗီဒီယို၊ call မှတ်တမ်း၊ အမှတ်ပေးချက်နဲ့ notification setting တွေ
 ချက်ချင်း အပြီးတိုင် ပျက်ပါတယ်။ App ဖွင့်လို့ မရရင်
 <a href="https://naymyozaw219026-jpg.github.io/fita/delete-account/">ဖျက်ပေးဖို့ တောင်းနည်း</a> ကို ကြည့်ပါ။</p>
@@ -174,7 +194,7 @@ chat တွေ (တစ်ဖက်လူဆီကပါ)၊ စာတွေ၊ �
 <h2>ပြောင်းလဲမှု</h2>
 <p>ဒီ policy ပြောင်းရင် ရက်စွဲအသစ်နဲ့ ဒီစာမျက်နှာမှာ ပေါ်ပါမယ်။</p>
 
-<h2>ဆက်သွယ်ရန်</h2>
+<h2 id="contact-my">ဆက်သွယ်ရန်</h2>
 <p>မေးချင်တာရှိရင် <a href="mailto:naymyozaw219026@gmail.com">naymyozaw219026@gmail.com</a> ကို email ပို့ပါ။</p>
 </article>
 </body>
