@@ -9,11 +9,26 @@ import { t } from "./i18n.js";
 // Preparing files
 // ---------------------------------------------------------------------
 
-async function loadImage(file) {
+const isHeic = (file) => /^image\/hei[cf]/i.test(file.type || "") || /\.hei[cf]$/i.test(file.name || "");
+
+/**
+ * The picture in a file, ready to draw — or null when this browser can't open it. Web 1.10.6 (a photo that
+ * "can't be opened", 2026-12-08): a phone camera's very big photo (50–200 MP) can be too much for a small
+ * phone at full size, so it is tried again opened already made smaller.
+ */
+async function loadImage(file, maxSide) {
   if ("createImageBitmap" in window) {
-    try {
-      const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    const open = async (options) => {
+      const bitmap = await createImageBitmap(file, { imageOrientation: "from-image", ...options });
       return { source: bitmap, width: bitmap.width, height: bitmap.height, done: () => bitmap.close?.() };
+    };
+    try {
+      return await open({});
+    } catch {
+      // too big for this phone? opened smaller (the height follows)
+    }
+    try {
+      return await open({ resizeWidth: maxSide, resizeQuality: "high" });
     } catch {
       // fall back to <img>
     }
@@ -25,14 +40,28 @@ async function loadImage(file) {
     await img.decode();
   } catch {
     URL.revokeObjectURL(url);
-    throw new Error(t("errImage"));
+    return null;
   }
   return { source: img, width: img.naturalWidth, height: img.naturalHeight, done: () => URL.revokeObjectURL(url) };
 }
 
+/**
+ * This browser can't open the photo: a JPEG / PNG / WebP of a fair size goes as it is (the other phone may
+ * well show it); a HEIC photo (some phones' cameras) can't — browsers don't show those — so that is said plainly.
+ */
+function asItIs(file) {
+  if (isHeic(file)) throw new Error(t("errImageHeic"));
+  if (/^image\/(jpeg|png|webp)$/.test(file.type) && file.size <= 10 * 1024 * 1024) {
+    return { blob: file, width: 0, height: 0, mime: file.type };
+  }
+  throw new Error(t("errImage"));
+}
+
 /** Resizes a photo to at most maxSide pixels and saves it as JPEG. -> { blob, width, height, mime } */
 export async function compressImage(file, maxSide = CONFIG.IMAGE_MAX_SIDE, quality = 0.82) {
-  const image = await loadImage(file);
+  if (!file?.size) throw new Error(t("errImageEmpty"));   // (a Google Photos picture not on the phone yet)
+  const image = await loadImage(file, maxSide);
+  if (!image) return asItIs(file);
   try {
     // Small GIFs keep their animation.
     if (file.type === "image/gif" && file.size < 4 * 1024 * 1024) {
@@ -49,7 +78,7 @@ export async function compressImage(file, maxSide = CONFIG.IMAGE_MAX_SIDE, quali
     ctx.fillRect(0, 0, width, height);
     ctx.drawImage(image.source, 0, 0, width, height);
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-    if (!blob) throw new Error(t("errImage"));
+    if (!blob) return asItIs(file);
     return { blob, width, height, mime: "image/jpeg" };
   } finally {
     image.done();

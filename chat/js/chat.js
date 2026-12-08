@@ -586,7 +586,8 @@ async function sendOneFile(file, kind) {
     if (kind === "image") {
       const maxSide = localStorage.getItem("photoQuality") === "high" ? 2560 : CONFIG.IMAGE_MAX_SIDE;
       const photo = await compressImage(file, maxSide, localStorage.getItem("photoQuality") === "high" ? 0.9 : 0.82);
-      path = `${conversationId}/${id}.${photo.mime === "image/gif" ? "gif" : "jpg"}`;
+      // (a photo sent as it is keeps its own kind — web 1.10.6)
+      path = `${conversationId}/${id}.${{ "image/gif": "gif", "image/png": "png", "image/webp": "webp" }[photo.mime] || "jpg"}`;
       meta = { width: photo.width, height: photo.height, size: photo.blob.size, mime: photo.mime };
       setMeta(id, meta);
       await uploadFile("media", path, photo.blob, photo.mime, { onProgress, signal: controller.signal });
