@@ -167,14 +167,39 @@ function openFromNotification(hash) {
   else if (hash !== location.hash) location.hash = hash;
 }
 
-/** The app's two notification channels (Android › Settings › Apps › Fita chat › Notifications), in the
- *  app's language; APK 1.4.0's (Chrome's) old channels go. */
+/** The app's notification channels (Android › Settings › Apps › Fita chat › Notifications), in the
+ *  app's language: "messages" (made here) and "incoming_calls" (the full-screen call screen's, made by the
+ *  app with the phone's ringtone — APK 1.4.0's channel of that name is kept); other old channels go. */
 async function makeAppChannels() {
   const push = appPush();
   await push.createChannel({ id: "messages", name: t("channelMessages"), description: t("channelMessagesSub"), importance: 4, visibility: 0, vibration: true });
-  await push.createChannel({ id: "calls", name: t("channelCalls"), description: t("channelCallsSub"), importance: 5, visibility: 1, vibration: true });
   const { channels = [] } = await push.listChannels();
-  await Promise.all(channels.filter((c) => !["messages", "calls"].includes(c.id)).map((c) => push.deleteChannel({ id: c.id })));
+  await Promise.all(channels.filter((c) => !["messages", "incoming_calls"].includes(c.id)).map((c) => push.deleteChannel({ id: c.id })));
+}
+
+// --- the Android app 2.0's full-screen call screen (@capgo/capacitor-incoming-call-kit, web 1.10.5) ---
+// Shown by the app itself when a call comes while it is closed (fita-chat-android FcmService). Answer /
+// Decline open the app; the plugin keeps the answer until the web app is there to hear it.
+const callKit = () => appPlugin("IncomingCallKit");
+
+/** The app's own ringing screen for this call goes (answered / declined / ended in the app). */
+export function endAppCallScreen(callId) {
+  if (callId) callKit()?.endCall({ callId }).catch(() => {});
+}
+
+/** "granted" | "denied" | "prompt" | null (not the app): may the call screen fill the screen (Android 14+)? */
+export async function callScreenPermission() {
+  if (!callKit()) return null;
+  try {
+    return (await callKit().checkPermissions())?.fullScreenIntent || "granted";
+  } catch {
+    return "granted";
+  }
+}
+
+/** Opens Android's page for "full-screen notifications" (Android 14+). */
+export function allowCallScreen() {
+  return callKit()?.requestFullScreenIntentPermission().catch(() => null);
 }
 
 if (isNativeApp()) {
@@ -201,6 +226,10 @@ if (isNativeApp()) {
     push.addListener("pushNotificationReceived", (notification = {}) => {
       if (notification.data?.type === "test") toast(notification.data.body || notification.body || "", 5000);
     });
+    // Answer / Decline on the app's own call screen (the app opens for both)
+    const callIdOf = (event) => event?.call?.extra?.call_id || event?.call?.callId;
+    callKit()?.addListener("callAccepted", (event) => callIdOf(event) && openFromNotification(`#/call/${callIdOf(event)}/answer`));
+    callKit()?.addListener("callDeclined", (event) => callIdOf(event) && openFromNotification(`#/call/${callIdOf(event)}/decline`));
   }, 0);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && appPush()) appPermissionNow();   // (maybe changed in Android's settings)

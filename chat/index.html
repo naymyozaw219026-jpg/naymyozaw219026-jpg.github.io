@@ -114,6 +114,10 @@
 
   <div id="app">
     <!-- a call goes on while the app is used: tap to go back to it (js/calls.js minimizeCall) -->
+    <!-- web 1.10.5: a video call kept small while the app is used (Back) — tap: back to the call -->
+    <button id="call-mini" class="call-mini" type="button" hidden data-i18n-aria="returnToCall">
+      <video id="call-mini-video" autoplay playsinline muted></video>
+    </button>
     <button id="call-bar" class="call-bar" type="button" hidden>
       <svg class="i"><use href="#i-phone"/></svg>
       <span class="call-bar-name" id="call-bar-name"></span>
@@ -289,6 +293,18 @@
             <svg class="i"><use href="#i-at"/></svg>
             <input name="username" maxlength="20" autocapitalize="none" autocorrect="off" spellcheck="false" data-i18n-placeholder="usernameHint" data-i18n-aria="username">
           </label>
+          <!-- web 1.10.5 (GOOGLE-PASSWORD-PLAN.md): a password too — the username or the Gmail then logs in with it -->
+          <label class="input-icon">
+            <svg class="i"><use href="#i-lock"/></svg>
+            <input name="password" type="password" autocomplete="new-password" data-i18n-placeholder="password" data-i18n-aria="password">
+            <button class="eye" type="button" data-i18n-aria="showPassword"><svg class="i"><use href="#i-eye-off"/></svg></button>
+          </label>
+          <label class="input-icon">
+            <svg class="i"><use href="#i-lock"/></svg>
+            <input name="password2" type="password" autocomplete="new-password" data-i18n-placeholder="confirmPassword" data-i18n-aria="confirmPassword">
+            <button class="eye" type="button" data-i18n-aria="showPassword"><svg class="i"><use href="#i-eye-off"/></svg></button>
+          </label>
+          <p class="form-hint" data-i18n="googlePasswordHint"></p>
           <label class="input-icon" data-signup-code>
             <svg class="i"><use href="#i-key"/></svg>
             <input name="signupCode" autocomplete="off" autocapitalize="none" data-i18n-placeholder="signupCode" data-i18n-aria="signupCode">

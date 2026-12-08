@@ -153,7 +153,10 @@ async function login(event) {
     if (error) {
       const wrong = error.code === "invalid_credentials" || /invalid login/i.test(error.message);
       if (!wrong && isNetworkError(error) && await tryOtherWay(form)) return;
-      return fail(wrong ? t("errLogin") : authErrorText(error));
+      // web 1.10.5 (GOOGLE-PASSWORD-PLAN.md): an account made with Google logs in at its Gmail — the
+      // server finds it by the username (and answers "wrong" just the same when it isn't one)
+      if (wrong) return await emailLogin(form, username, password, fail, t("errLogin"));
+      return fail(authErrorText(error));
     }
     form.password.value = "";
     // app.js (onAuthStateChange) opens the chat list.
@@ -170,7 +173,7 @@ async function login(event) {
  * (the Gmail of a linked Google account), logs in itself and gives the login back. A wrong email and a
  * wrong password get the same answer. It goes the same way as everything else (the bridge in Myanmar).
  */
-async function emailLogin(form, email, password, fail) {
+async function emailLogin(form, email, password, fail, wrongText = t("errLoginEmail")) {
   const { data, error } = await sb.functions.invoke("email-login", { body: { email, password } });
   if (error) {
     let code = "";
@@ -179,7 +182,7 @@ async function emailLogin(form, email, password, fail) {
     } catch {
       // no answer from the function itself (network): below
     }
-    if (code === "wrong") return fail(t("errLoginEmail"));
+    if (code === "wrong") return fail(wrongText);
     if (code === "too_many") return fail(t("errTooManyTries"));
     const cause = error.context instanceof Error ? error.context : error;   // (no answer at all: the network error)
     if (!code && isNetworkError(cause) && await tryOtherWay(form)) return;
@@ -440,7 +443,10 @@ export async function finishGoogle(current) {
   return result;
 }
 
-/** Google accounts choose a username once (and give the sign-up code if one is set). */
+/**
+ * Google accounts choose a username once (and give the sign-up code if one is set) — and a password
+ * (web 1.10.5, GOOGLE-PASSWORD-PLAN.md): then the username or the Gmail logs in with it too.
+ */
 async function completeProfile(event) {
   event.preventDefault();
   const form = event.target;
@@ -448,12 +454,20 @@ async function completeProfile(event) {
   fail("");
   const username = form.username.value.trim().toLowerCase();
   const displayName = form.displayName.value.trim();
+  const password = form.password.value;
   if (!displayName) return fail(t("errDisplayName"));
   if (!USERNAME.test(username)) return fail(t("errUsername"));
+  if (password.length < 6) return fail(t("errPassword"));
+  if (password !== form.password2.value) return fail(t("errPasswordMatch"));
 
   const button = form.querySelector('[type="submit"]');
   setBusy(button, true);
   try {
+    // the password first (a username taken / a code missing: asked again — the same password is fine then)
+    const { error: passwordError } = await sb.auth.updateUser({ password, data: { has_password: true } });
+    if (passwordError && passwordError.code !== "same_password") {
+      return fail(passwordError.code === "weak_password" ? t("errPassword") : errorText(passwordError));
+    }
     await rpc("complete_profile", { p_username: username, p_display_name: displayName, p_code: form.signupCode.value.trim() });
     await loadMe();
     location.replace("#/chats");

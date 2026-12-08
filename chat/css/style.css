@@ -215,6 +215,8 @@ html.fit-height #app { height: var(--app-h); }
 .field small { color: var(--text-3); font-size: 0.8rem; }
 
 .form-error { color: var(--danger); font-size: 0.9rem; min-height: 1.3em; margin: -2px 0 10px; }
+/* web 1.10.5: a small note under a form's boxes (Google's first login: what the password is for) */
+.form-hint { color: var(--text-2); font-size: 0.85rem; text-align: center; margin: 2px 6px 12px; }
 
 /* ---------- auth screens ---------- */
 
@@ -1072,6 +1074,27 @@ html.is-offline .screen { top: calc(32px + env(safe-area-inset-top)); }
 .call-bar-hint { font-weight: 500; font-size: 0.8rem; opacity: 0.9; white-space: nowrap; }
 @keyframes call-bar-glow { 50% { background: #15803d; } }
 html.call-minimized .screen { top: 44px; }
+/* web 1.10.5: a video call kept small over the app while it is used (Back) — tap: the call again */
+.call-mini {
+  position: fixed; right: 12px; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 39;
+  width: 104px; height: 148px; padding: 0; border: 2px solid #fff; border-radius: 16px; overflow: hidden;
+  background: #0b1220; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); cursor: pointer;
+}
+.call-mini[hidden] { display: none; }
+.call-mini video { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.call-mini { touch-action: none; }
+.call-mini.dragging { opacity: 0.92; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
+.call-mini.moving { transition: left 0.22s ease, top 0.22s ease; }
+/* web 1.10.5: big ⇄ small swapped — my front camera big shows as in a mirror */
+.remote-video.mirror { transform: scaleX(-1); }
+/* web 1.10.5, the Android app 2.0: Home during a call → a small picture-in-picture window — only the call
+   in it (the other person's picture, or photo + time), no buttons */
+html.in-pip .call-bar, html.in-pip .call-mini, html.in-pip #call-screen .call-controls, html.in-pip #call-screen .call-top,
+html.in-pip #call-screen .call-minimize, html.in-pip #call-screen .call-add,
+html.in-pip #call-screen .local-video, html.in-pip #call-screen .call-note, html.in-pip #toast { display: none !important; }
+html.in-pip #call-screen .call-center { inset: 0; padding: 6px; gap: 4px; }
+html.in-pip #call-screen .call-center h2 { font-size: 1rem; }
+html.in-pip #call-screen .call-center p { font-size: 0.85rem; }
 html.is-offline .call-bar { top: calc(32px + env(safe-area-inset-top)); }
 html.is-offline.call-minimized .screen { top: calc(76px + env(safe-area-inset-top)); }
 /* the other person sits in the upper part of the screen (like Messenger), clear of the buttons below */

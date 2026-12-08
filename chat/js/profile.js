@@ -13,7 +13,7 @@ import { t, getLang, setLang } from "./i18n.js";
 import { uploadAvatar, removeOldAvatars, removeMediaFiles, clearUrlCache } from "./media.js";
 import {
   pushState, enablePush, disablePush, installApp, canInstall, isStandalone, isIos, onLogout,
-  sendTestNotification, checkForUpdate, notifyRating, myPushEndpoint, isNativeApp,
+  sendTestNotification, checkForUpdate, notifyRating, myPushEndpoint, isNativeApp, callScreenPermission, allowCallScreen,
 } from "./push.js";
 import { refreshPresence } from "./presence.js";
 import { soundsOn, vibrationOn, ringtoneChoice, messageSoundChoice, previewSound, stopPreview } from "./sounds.js";
@@ -53,7 +53,9 @@ export function initProfile() {
   updateThemeButton();
 }
 
-const isPasswordAccount = () => (state.session?.user?.app_metadata?.provider || "email") === "email";
+/** The account has a password: made with a username + password — or made with Google and given one (web 1.10.5). */
+const isPasswordAccount = () => (state.session?.user?.app_metadata?.provider || "email") === "email" ||
+  state.session?.user?.user_metadata?.has_password === true;
 const meAsPerson = () => ({ id: state.me.id, name: state.me.display_name, url: state.me.avatar_url });
 const go = (page) => () => (location.hash = `#/settings/${page}`);
 
@@ -494,22 +496,30 @@ function accountPage(box) {
   );
 }
 
+/**
+ * Change the password — or, for an account made with Google that has none (web 1.10.5,
+ * GOOGLE-PASSWORD-PLAN.md), give it one: then its username or Gmail logs in with it too.
+ */
 async function changePassword() {
-  const first = await promptDialog({ title: t("changePassword"), label: t("newPassword"), type: "password", ok: t("next") });
+  const adding = !isPasswordAccount();
+  const title = t(adding ? "setPassword" : "changePassword");
+  const first = await promptDialog({ title, label: t("newPassword"), type: "password", ok: t("next") });
   if (first === null) return;
   if (first.length < 6) return toast(t("errPassword"));
-  const second = await promptDialog({ title: t("changePassword"), label: t("confirmPassword"), type: "password", ok: t("save") });
+  const second = await promptDialog({ title, label: t("confirmPassword"), type: "password", ok: t("save") });
   if (second === null) return;
   if (first !== second) return toast(t("errPasswordMatch"));
-  const { error } = await sb.auth.updateUser({ password: first });
+  const { error } = await sb.auth.updateUser({ password: first, data: { has_password: true } });
   if (error) return toast(error.code === "same_password" ? t("errSamePassword") : errorText(error));
-  toast(t("passwordChanged"));
+  toast(t(adding ? "passwordSet" : "passwordChanged"));
+  if (adding && currentPage) refreshPage(currentPage);
 }
 
 // --- Notifications ---
 
 async function notificationsPage(box) {
   const status = await pushState();
+  const callScreen = await callScreenPermission();   // (the Android app 2.0 only; null elsewhere)
   const pushNote = {
     unsupported: isIos() && !isStandalone() ? t("pushIosInstallFirst") : t("pushUnsupported"),
     denied: t("pushBlockedNote"),
@@ -547,6 +557,17 @@ async function notificationsPage(box) {
         if (error) return toast(errorText(error));
         state.me.notify_preview = checked;
       })),
+    // web 1.10.5, the Android app 2.0: a call coming while the app is closed fills the screen (Android 14+ asks)
+    ...(callScreen ? [card(t("callScreen"),
+      el("p", { class: "note", "data-call-screen": callScreen }, t(callScreen === "granted" ? "callScreenOn" : "callScreenOff")),
+      callScreen === "granted" ? null : el("button", {
+        class: "btn", type: "button", "data-row": "call-screen-allow",
+        onclick: async () => {
+          await allowCallScreen();
+          if (!$("#screen-settings").hidden) showSettingsPage("notifications");
+        },
+      }, icon("phone"), t("callScreenAllow")),
+      el("p", { class: "note" }, t("callScreenXiaomi")))] : []),
     card(t("inApp"),
       toggle(t("sounds"), t("soundsSub"), soundsOn(), (checked) => localStorage.setItem("sounds", checked ? "on" : "off")),
       toggle(t("vibration"), t("vibrationSub"), vibrationOn(), (checked) => localStorage.setItem("vibrate", checked ? "on" : "off"))),
@@ -580,7 +601,8 @@ async function privacyPage(box) {
       row({ icon: "block", color: "#ef4444", label: t("blockedPeople"), value: t("blockedCount", { n: count || 0 }), onClick: go("blocked"), name: "blocked" }),
       isPasswordAccount()
         ? row({ icon: "key", color: "#f59e0b", label: t("changePassword"), sub: t("passwordNote"), onClick: changePassword, name: "password" })
-        : row({ icon: "key", color: "#f59e0b", label: t("password"), sub: t("googleAccountNote"), onClick: () => alertDialog({ title: t("password"), text: t("googleAccountNote") }), name: "password" }),
+        // made with Google, no password yet: give it one (web 1.10.5)
+        : row({ icon: "key", color: "#f59e0b", label: t("setPassword"), sub: t("setPasswordSub"), onClick: changePassword, name: "password" }),
       row({ icon: "devices", color: "#0ea5e9", label: t("logoutOthers"), sub: t("logoutOthersSub"), onClick: logoutOtherDevices, name: "logout-others" }),
     ),
     card(t("yourData"),
@@ -1026,7 +1048,8 @@ function linkedPage(box) {
     google && password && google.identity_data?.email
       ? el("p", { class: "hint", "data-hint": "email-login" }, t("linkedEmailLogin", { email: google.identity_data.email }))
       : null,
-    password ? rows(row({ icon: "key", color: "#2f7cf6", label: t("changePassword"), onClick: changePassword, name: "password" })) : null);
+    password ? rows(row({ icon: "key", color: "#2f7cf6", label: t("changePassword"), onClick: changePassword, name: "password" }))
+      : rows(row({ icon: "key", color: "#2f7cf6", label: t("setPassword"), sub: t("setPasswordSub"), onClick: changePassword, name: "password" })));
 }
 
 /** Google for this account too: Google's page, then back here (app.js says "linked"). */

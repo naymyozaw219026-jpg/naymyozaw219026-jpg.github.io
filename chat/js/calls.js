@@ -9,7 +9,7 @@ import { isPermissionError, mediaPermission, showMediaHelp, updateIncomingWarnin
 import { t } from "./i18n.js";
 import { getConversation, getConversations, loadChats } from "./chats.js";
 import { isGroup, groupPerson, getMembers, loadMembers } from "./groups.js";
-import { notifyCall, notifyCallEnded } from "./push.js";
+import { notifyCall, notifyCallEnded, appPlugin, endAppCallScreen } from "./push.js";
 import { startRingtone, startRingback, stopRinging, playEndSound } from "./sounds.js";
 
 /**
@@ -46,6 +46,8 @@ export function initCalls() {
   $("#btn-call-add").addEventListener("click", () => showAddPeople());
   $("#group-call-bar").addEventListener("click", () => joinFromBar());
   $("#call-bar").addEventListener("click", restoreCall);
+  initMiniDrag();
+  window.addEventListener("fitapip", onAppPip);   // (the Android app 2.0: picture-in-picture on / off)
   initPipDrag();
   document.addEventListener("visibilitychange", onAppVisibility);
   window.addEventListener("online", onNetworkChange);
@@ -166,6 +168,7 @@ async function showIncoming(call, part = null) {
 function hideIncoming() {
   if (!incoming) return;
   clearTimeout(incoming.timeout);
+  endAppCallScreen(incoming.call.id);   // (the Android app 2.0's own ringing screen for it, if any, goes too)
   incoming = null;
   $("#incoming-screen").hidden = true;
   stopRinging();
@@ -973,6 +976,7 @@ function finish(message) {
   forgetCall();
   syncBackGuard();
   hideTalkingNotice();
+  appPlugin("CallWindow")?.setInCall({ on: false, video: false }).catch(() => {});
   stopStream(a.local);
   try {
     a.pc?.close();
@@ -985,7 +989,8 @@ function finish(message) {
   if (barConv) setTimeout(() => updateJoinBar(barConv), 1500);   // the call may go on without me
 
   const screen = $("#call-screen");
-  screen.classList.remove("has-video", "paused", "ringing");
+  screen.classList.remove("has-video", "paused", "ringing", "swapped");
+  $("#remote-video").classList.remove("mirror");
   $("#btn-call-add").hidden = true;
   setStatus(message);
   if (minimized) {
@@ -1044,7 +1049,8 @@ function previewCallScreen(other, kind, status) {
   measureViewport();
   $("#toast").hidden = true;   // an old message (e.g. about the last call) doesn't belong on a new call
   const screen = $("#call-screen");
-  screen.classList.remove("has-video", "ringing", "group");
+  screen.classList.remove("has-video", "ringing", "group", "swapped");
+  $("#remote-video").classList.remove("mirror");
   $("#call-grid").replaceChildren();
   $("#btn-call-add").hidden = true;
   $("#call-avatar").replaceChildren(callAvatar(other, "xl"));
@@ -1069,11 +1075,14 @@ function showCallScreen() {
   const a = active;
   previewCallScreen(a.other, a.kind, "");
   if (a.group) $("#call-screen").classList.add("group");
-  $("#local-video").srcObject = a.camOn && !a.group ? a.local : null;
+  if (a.group) $("#local-video").srcObject = null;
+  else showVideos(a);
   updateButtons();
   updateLayout(a);
   rememberCall(a);
   navigator.wakeLock?.request("screen").then((lock) => (a.wakeLock = lock)).catch(() => {});
+  // the Android app 2.0: Home during the call → a small picture-in-picture window (picture and sound go on)
+  appPlugin("CallWindow")?.setInCall({ on: true, video: a.kind === "video" }).catch(() => {});
 }
 
 /** The call being placed / answered stopped before it began (keepScreen: it goes on as a call now). */
@@ -1204,8 +1213,7 @@ function recoverMedia(a) {
       if (old) a.local.removeTrack(old);
       a.local.addTrack(track);
       await replaceVideo(a, track);
-      $("#local-video").srcObject = a.local;
-      $("#local-video").play?.().catch(() => {});
+      showVideos(a, true);
       tuneSenders(a);
     }
   });
@@ -1221,6 +1229,105 @@ function minimizeCall() {
   $("#call-bar-name").textContent = active.other.name;
   updateCallBar();
   $("#call-bar").hidden = false;
+  updateMini(active);
+}
+
+/**
+ * Web 1.10.5 (user: "Video call ပြောရင်း back ပြန်ထွက်နေရင်လည်း ရုပ်အသေးလုပ်ပီးကြည့်နေရင်း ပြောလို့ရအောင်"):
+ * while the call is minimized, the other person's picture stays small in a corner over the app — a tap
+ * brings the call back. Only while their camera is on (a voice call keeps the green bar alone).
+ */
+function updateMini(a = active) {
+  const video = $("#call-mini-video");
+  const show = Boolean(minimized && a && !a.group && a.remote && $("#call-screen").classList.contains("has-video"));
+  if (show && video.srcObject !== a.remote) {
+    video.srcObject = a.remote;
+    video.play?.().catch(() => {});
+  } else if (!show && video.srcObject) {
+    video.srcObject = null;
+  }
+  $("#call-mini").hidden = !show;
+  if (show) placeMini();
+}
+
+/**
+ * The small video can be dragged anywhere (web 1.10.5, user: "back နည့်ထွက်ရင် ပေါ်နေတဲ့ video call ရုပ်ပုံကို
+ * နေရာရွေ့ချင်တာ"); let go: it goes to the nearest corner (remembered). A tap: back to the call.
+ */
+function placeMini(animate = false) {
+  const mini = $("#call-mini");
+  if (mini.hidden) return;
+  const saved = localStorage.getItem("miniCorner");
+  const corner = PIP_CORNERS.includes(saved) ? saved : "br";
+  const margin = 12;
+  const top = 44 + 70;     // under the green bar and a page's top bar
+  const bottom = 84;       // above the message box / the tabs
+  const x = corner.endsWith("l") ? margin : innerWidth - mini.offsetWidth - margin;
+  const y = corner.startsWith("t") ? top : innerHeight - mini.offsetHeight - bottom;
+  mini.classList.toggle("moving", animate);
+  Object.assign(mini.style, { left: `${Math.max(margin, x)}px`, top: `${Math.max(margin, y)}px`, right: "auto", bottom: "auto" });
+}
+
+function initMiniDrag() {
+  const mini = $("#call-mini");
+  let drag = null;
+  mini.addEventListener("pointerdown", (event) => {
+    const r = mini.getBoundingClientRect();
+    drag = { id: event.pointerId, dx: event.clientX - r.left, dy: event.clientY - r.top, x0: event.clientX, y0: event.clientY, moved: false };
+    mini.setPointerCapture?.(event.pointerId);
+    mini.classList.remove("moving");
+  });
+  mini.addEventListener("pointermove", (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    if (!drag.moved && Math.hypot(event.clientX - drag.x0, event.clientY - drag.y0) < 8) return;   // (still a tap)
+    drag.moved = true;
+    mini.classList.add("dragging");
+    const x = Math.min(Math.max(event.clientX - drag.dx, 0), innerWidth - mini.offsetWidth);
+    const y = Math.min(Math.max(event.clientY - drag.dy, 0), innerHeight - mini.offsetHeight);
+    Object.assign(mini.style, { left: `${x}px`, top: `${y}px`, right: "auto", bottom: "auto" });
+  });
+  const drop = (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const { moved } = drag;
+    drag = null;
+    mini.classList.remove("dragging");
+    if (!moved) {
+      if (event.type === "pointerup") restoreCall();
+      return;
+    }
+    const r = mini.getBoundingClientRect();
+    localStorage.setItem("miniCorner", (r.top + r.height / 2 < innerHeight / 2 ? "t" : "b") + (r.left + r.width / 2 < innerWidth / 2 ? "l" : "r"));
+    placeMini(true);
+  };
+  mini.addEventListener("pointerup", drop);
+  mini.addEventListener("pointercancel", drop);
+  mini.addEventListener("touchmove", (event) => event.preventDefault(), { passive: false });   // iPhone: drag, not scroll
+  mini.addEventListener("click", (event) => {
+    if (event.detail === 0) restoreCall();   // (Enter / Space on the keyboard)
+  });
+  window.addEventListener("resize", () => placeMini());
+}
+
+/**
+ * The Android app 2.0 (fita-chat-android MainActivity): Home during a call made the app a small
+ * picture-in-picture window — only the call in it (css html.in-pip); a minimized call shows itself there
+ * and is minimized again when the app is big once more.
+ */
+let pipRestore = false;
+function onAppPip(event) {
+  const inPip = Boolean(event?.pip);
+  document.documentElement.classList.toggle("in-pip", inPip);
+  if (inPip && active?.swapped) {   // the small window shows the other person
+    active.swapped = false;
+    showVideos(active);
+  }
+  if (inPip && active && minimized) {
+    pipRestore = true;
+    restoreCall();
+  } else if (!inPip && pipRestore) {
+    pipRestore = false;
+    if (active) minimizeCall();
+  }
 }
 
 function restoreCall() {
@@ -1239,6 +1346,7 @@ function unminimize() {
   minimized = false;
   document.documentElement.classList.remove("call-minimized");
   $("#call-bar").hidden = true;
+  updateMini(null);
 }
 
 function updateCallBar() {
@@ -1272,13 +1380,15 @@ function initPipDrag() {
   let drag = null;
   pip.addEventListener("pointerdown", (event) => {
     const r = pip.getBoundingClientRect();
-    drag = { id: event.pointerId, dx: event.clientX - r.left, dy: event.clientY - r.top };
+    drag = { id: event.pointerId, dx: event.clientX - r.left, dy: event.clientY - r.top, x0: event.clientX, y0: event.clientY, moved: false };
     pip.setPointerCapture?.(event.pointerId);
     pip.classList.remove("moving");
-    pip.classList.add("dragging");
   });
   pip.addEventListener("pointermove", (event) => {
     if (!drag || event.pointerId !== drag.id) return;
+    if (!drag.moved && Math.hypot(event.clientX - drag.x0, event.clientY - drag.y0) < 8) return;   // (still a tap)
+    drag.moved = true;
+    pip.classList.add("dragging");
     const box = $("#call-screen").getBoundingClientRect();
     const x = Math.min(Math.max(event.clientX - box.left - drag.dx, 0), box.width - pip.offsetWidth);
     const y = Math.min(Math.max(event.clientY - box.top - drag.dy, 0), box.height - pip.offsetHeight);
@@ -1288,8 +1398,10 @@ function initPipDrag() {
   });
   const drop = (event) => {
     if (!drag || event.pointerId !== drag.id) return;
+    const tap = !drag.moved && event.type === "pointerup";
     drag = null;
     pip.classList.remove("dragging");
+    if (tap) return swapVideos();   // web 1.10.5: a tap swaps big and small
     // to the nearest corner
     const box = $("#call-screen").getBoundingClientRect();
     const r = pip.getBoundingClientRect();
@@ -1377,7 +1489,12 @@ function updateLayout(a) {
   screen.classList.toggle("paused", paused);
   $("#local-video").hidden = !a.camOn;
   $("#btn-call-flip").hidden = !a.camOn;
+  if (a.swapped && !(live && a.camOn)) {   // (a picture stopped: the other person big again)
+    a.swapped = false;
+    showVideos(a);
+  }
   placePip();
+  if (minimized) updateMini(a);
 }
 
 /** Sound always plays from <audio>; the (muted) <video> only shows the picture. */
@@ -1391,12 +1508,43 @@ function attachRemote(a) {
       document.addEventListener("pointerdown", () => audio.srcObject && audio.play().catch(() => {}), { once: true, capture: true });
     });
   }
-  const video = $("#remote-video");
-  video.muted = true;
-  if (video.srcObject !== a.remote) {
-    video.srcObject = a.remote;
+  $("#remote-video").muted = true;
+  showVideos(a);
+}
+
+/**
+ * Who shows where: the other person big and my camera small — or, after a tap on the small picture,
+ * the other way round (web 1.10.5, user: "ကိုယ့်ပုံအကြီး တစ်ဖက်ကလူအသေး တစ်ခါပြန်ပီး … ပြောင်းလို့ရအောင်").
+ * My front camera shows as in a mirror, wherever it is.
+ */
+function showVideos(a, fresh = false) {
+  if (active !== a || a.group) return;
+  const big = $("#remote-video");
+  const small = $("#local-video");
+  const swap = Boolean(a.swapped && a.camOn && a.remote);
+  const bigStream = swap ? a.local : a.remote;
+  const smallStream = !a.camOn ? null : swap ? a.remote : a.local;
+  // (fresh: my camera has a new track — set the stream again so the picture takes it)
+  const put = (video, stream, mine) => {
+    if (video.srcObject === stream && !(fresh && mine)) return;
+    video.srcObject = stream;
     video.play?.().catch(() => {});
-  }
+  };
+  put(big, bigStream, swap);
+  put(small, smallStream, !swap);
+  const front = a.facing !== "environment";
+  big.classList.toggle("mirror", swap && front);
+  small.classList.toggle("back-camera", swap || !front);   // (.back-camera: not mirrored)
+  $("#call-screen").classList.toggle("swapped", swap);
+}
+
+/** A tap on the small picture: big ⇄ small (only while both cameras show). */
+function swapVideos() {
+  const a = active;
+  const screen = $("#call-screen");
+  if (!a || a.group || !a.camOn || !screen.classList.contains("has-video") || screen.classList.contains("paused")) return;
+  a.swapped = !a.swapped;
+  showVideos(a);
 }
 
 function setStatus(text) {
@@ -1473,10 +1621,7 @@ async function cameraOn(a) {
   a.camOn = true;
   sendCameraState(a);
   tuneSenders(a);   // voice call -> video: the video cap applies to the new picture too
-  const local = $("#local-video");
-  local.srcObject = a.local;
-  local.classList.toggle("back-camera", a.facing === "environment");
-  local.play?.().catch(() => {});
+  showVideos(a, true);
 }
 
 /** Turn my camera off completely (its light goes off); the other side then sees my photo. */
@@ -1488,7 +1633,8 @@ async function cameraOff(a) {
     a.local.removeTrack(track);
     track.stop();
   });
-  $("#local-video").srcObject = null;
+  a.swapped = false;   // (no picture of mine to show big)
+  showVideos(a);
 }
 
 function flipCamera() {
@@ -1520,7 +1666,7 @@ function flipCamera() {
           await replaceVideo(a, track);
           a.local.getVideoTracks().forEach((old) => a.local.removeTrack(old));
           a.local.addTrack(track);
-          $("#local-video").srcObject = a.local;
+          showVideos(a, true);
         } catch {
           // no camera at all now: the picture stops, the call goes on
         }
@@ -1536,9 +1682,7 @@ function flipCamera() {
     });
     a.local.addTrack(newTrack);
     a.facing = facing;
-    const local = $("#local-video");
-    local.srcObject = a.local;
-    local.classList.toggle("back-camera", facing === "environment");
+    showVideos(a, true);
   });
 }
 
