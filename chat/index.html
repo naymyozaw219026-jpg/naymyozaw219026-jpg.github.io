@@ -116,7 +116,7 @@
     <!-- a call goes on while the app is used: tap to go back to it (js/calls.js minimizeCall) -->
     <!-- web 1.10.5: a video call kept small while the app is used (Back) — tap: back to the call -->
     <button id="call-mini" class="call-mini" type="button" hidden data-i18n-aria="returnToCall">
-      <video id="call-mini-video" autoplay playsinline muted></video>
+      <video id="call-mini-video" autoplay playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
     </button>
     <button id="call-bar" class="call-bar" type="button" hidden>
       <svg class="i"><use href="#i-phone"/></svg>
@@ -568,7 +568,7 @@
 
     <div id="call-screen" class="call-screen" hidden>
       <!-- The other person's sound always plays from <audio>; <video> only shows the picture. -->
-      <video id="remote-video" class="remote-video" autoplay playsinline muted></video>
+      <video id="remote-video" class="remote-video" autoplay playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
       <audio id="remote-audio" autoplay></audio>
       <div class="call-backdrop" id="call-backdrop"></div>
       <!-- a group call: everyone in a grid (js/calls.js renderGrid) -->
@@ -580,7 +580,7 @@
       <!-- like Messenger: ← (back to the app while the call goes on) | name | ➕👤 (add people) -->
       <button class="call-minimize" type="button" id="btn-call-minimize" data-i18n-aria="minimizeCall"><svg class="i"><use href="#i-back"/></svg></button>
       <button class="call-add" type="button" id="btn-call-add" data-i18n-aria="addPeople" hidden><svg class="i"><use href="#i-person-add"/></svg></button>
-      <video id="local-video" class="local-video" autoplay playsinline muted hidden></video>
+      <video id="local-video" class="local-video" autoplay playsinline muted hidden poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
       <div class="call-center" id="call-center">
         <div id="call-avatar"></div>
         <h2 id="call-name"></h2>

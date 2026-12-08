@@ -1152,6 +1152,7 @@ function onAppVisibility() {
   } else {
     hideTalkingNotice();
     recoverMedia(a);
+    resumeVideos();
     if (!localStorage.getItem("tipMinimize")) {
       localStorage.setItem("tipMinimize", "1");
       setTimeout(() => {
@@ -1241,13 +1242,62 @@ function updateMini(a = active) {
   const video = $("#call-mini-video");
   const show = Boolean(minimized && a && !a.group && a.remote && $("#call-screen").classList.contains("has-video"));
   if (show && video.srcObject !== a.remote) {
+    video.poster = lastFrame($("#remote-video")) || NO_POSTER;
     video.srcObject = a.remote;
-    video.play?.().catch(() => {});
+    miniTries = 0;
   } else if (!show && video.srcObject) {
     video.srcObject = null;
   }
+  // (they left the app: their picture stopped — dimmed, like on the call screen)
+  $("#call-mini").classList.toggle("paused", show && $("#call-screen").classList.contains("paused"));
   $("#call-mini").hidden = !show;
-  if (show) placeMini();
+  if (show) {
+    placeMini();
+    playMini();
+  }
+}
+
+/**
+ * Web 1.10.8 (the user's phone, 2026-12-08: after the picture-in-picture window the small video showed only a
+ * grey ▶): play() can fail just as the app comes back, and a phone may pause a muted video while the app is
+ * hidden — the small video is started again (a few tries), and a see-through poster (NO_POSTER) hides the
+ * Android WebView's grey ▶ picture of a video that isn't playing.
+ */
+const NO_POSTER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+let miniTries = 0;
+function playMini() {
+  const video = $("#call-mini-video");
+  if ($("#call-mini").hidden || !video.srcObject || !video.paused || miniTries >= 5) return;
+  miniTries++;
+  video.play?.().catch(() => setTimeout(playMini, 500));
+}
+
+/**
+ * The picture the call screen shows now, small (a JPEG data URL) — the small video starts with it, so when the
+ * other person's picture has stopped (they left the app) it still shows them, not an empty box. "" if none.
+ */
+function lastFrame(source) {
+  if (!source?.videoWidth) return "";
+  try {
+    const scale = Math.min(1, 320 / Math.max(source.videoWidth, source.videoHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(source.videoWidth * scale);
+    canvas.height = Math.round(source.videoHeight * scale);
+    canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.7);
+  } catch {
+    return "";
+  }
+}
+
+/** The app is on screen again (or its picture-in-picture window opened / closed): every call video plays. */
+function resumeVideos() {
+  miniTries = 0;
+  playMini();
+  if ($("#call-screen").hidden) return;
+  for (const video of [$("#remote-video"), $("#local-video")]) {
+    if (video.srcObject && video.paused) video.play?.().catch(() => {});
+  }
 }
 
 /**
@@ -1270,6 +1320,11 @@ function placeMini(animate = false) {
 
 function initMiniDrag() {
   const mini = $("#call-mini");
+  const miniVideo = $("#call-mini-video");
+  miniVideo.addEventListener("playing", () => { miniTries = 0; });
+  miniVideo.addEventListener("pause", () => setTimeout(() => {   // (paused by the phone: on again when on screen)
+    if (document.visibilityState === "visible") playMini();
+  }, 300));
   let drag = null;
   mini.addEventListener("pointerdown", (event) => {
     const r = mini.getBoundingClientRect();
@@ -1328,6 +1383,7 @@ function onAppPip(event) {
     pipRestore = false;
     if (active) minimizeCall();
   }
+  if (active) resumeVideos();   // (web 1.10.8: no video left paused by the change of window)
 }
 
 function restoreCall() {
@@ -2601,7 +2657,7 @@ function renderGrid(a) {
 }
 
 function makeTile() {
-  const video = el("video", { autoplay: true, playsinline: true, muted: true });
+  const video = el("video", { autoplay: true, playsinline: true, muted: true, poster: NO_POSTER });
   video.muted = true;   // the sound plays from the person's <audio>
   const face = el("div", { class: "tile-face" });
   const note = el("span", { class: "tile-note" });
