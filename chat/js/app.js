@@ -21,7 +21,7 @@ import { startRealtime, stopRealtime, onChange, onReconnect } from "./realtime.j
 import { startPresence, stopPresence } from "./presence.js";
 import { initStories, startStories, stopStories } from "./stories.js";
 import { initChatHeads, chatHeadMessage, stopChatHeads } from "./chatheads.js";
-import { cleanupExpiredMedia } from "./media.js";
+import { cleanupExpiredMedia, autoSaveIncoming } from "./media.js";
 import { playMessageSound } from "./sounds.js";
 import { watchForUpdates } from "./update.js";
 import { initNetwork, onBackOnline } from "./network.js";
@@ -343,6 +343,7 @@ async function boot() {
     const handledByOpenChat = chat.handleChange(payload);
     chats.refreshChats();
     const row = payload.new;
+    if (payload.eventType === "INSERT") autoSaveIncoming(row);   // (web 1.10.9: Settings → Data usage, the Android app)
     if (payload.eventType === "INSERT" && row?.sender_id !== state.me?.id && !handledByOpenChat &&
         document.visibilityState === "visible" && row?.kind !== "call") {
       playMessageSound();

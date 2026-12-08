@@ -4,6 +4,7 @@ import { sb, state, API_URL, directUrl } from "./db.js";
 import { CONFIG } from "./config.js";
 import { $, el, icon, formatDuration, trackOverlay, untrackOverlay, toast, errorText } from "./ui.js";
 import { t } from "./i18n.js";
+import { appPlugin } from "./push.js";
 
 // ---------------------------------------------------------------------
 // Preparing files
@@ -458,14 +459,25 @@ function zoomable(img, stage) {
   img.addEventListener("touchmove", (event) => event.preventDefault(), { passive: false });   // iPhone: our zoom, not the page
 }
 
+let viewerMessage = null;
+
 export async function openViewer(message, title = "") {
   const isVideo = message.kind === "video";
+  viewerMessage = message;
   const viewer = $("#viewer");
   const stage = $("#viewer-stage");
   stage.replaceChildren(el("div", { class: "splash-dots" }, el("span"), el("span"), el("span")));
   $("#viewer-title").textContent = title;
   const download = $("#viewer-download");
   download.removeAttribute("href");
+  if (!download.dataset.gallery) {   // the Android app 2.0: ⬇ saves into the Gallery (see saveToGallery)
+    download.dataset.gallery = "1";
+    download.addEventListener("click", (event) => {
+      if (!appPlugin("Media") || !viewerMessage) return;
+      event.preventDefault();
+      saveMedia(viewerMessage);
+    });
+  }
   viewer.hidden = false;
   trackOverlay(onViewerBack);
 
@@ -489,18 +501,70 @@ export async function openViewer(message, title = "") {
   }
 }
 
-/** Opens the "save" link for a message's file (from the message menu). */
+/** Saves a message's photo / video (the message menu; the viewer's ⬇ in the Android app). */
 export async function saveMedia(message) {
   try {
     const ext = (message.media_path.split(".").pop() || "jpg").toLowerCase();
-    const name = `${CONFIG.APP_NAME.replace(/\s+/g, "-")}-${Date.now()}.${ext}`;
+    const base = `${CONFIG.APP_NAME.replace(/\s+/g, "-")}-${Date.now()}`;
+    const name = `${base}.${ext}`;
     const url = await signedUrl(message.media_path, name);
+    const saved = await saveToGallery(message, url, base).catch((error) => {
+      console.warn("gallery", error);
+      return false;   // (then the browser's way below)
+    });
+    if (saved) return;
     const a = el("a", { href: url, download: name });
     document.body.append(a);
     a.click();
     a.remove();
   } catch (error) {
     toast(errorText(error));
+  }
+}
+
+/**
+ * Web 1.10.9 (the user, 2026-12-08: "saving a photo doesn't work in one go — it goes into Chrome"): the
+ * Android app 2.0 can't download a link itself (it handed it to Chrome). There the photo / video goes straight
+ * into the phone's Gallery, album "Fita chat" (npm @capacitor-community/media — no permission is needed for
+ * the app's own album). false: not the app (the browser downloads it as before).
+ */
+async function saveToGallery(message, url, baseName, quiet = false) {
+  const media = appPlugin("Media");
+  if (!media) return false;
+  if (!quiet) toast(t("saving"));
+  const albums = async () => (await media.getAlbums())?.albums || [];
+  let album = (await albums()).find((one) => one.name === CONFIG.APP_NAME);
+  if (!album) {
+    await media.createAlbum({ name: CONFIG.APP_NAME });
+    album = (await albums()).find((one) => one.name === CONFIG.APP_NAME);
+  }
+  if (!album?.identifier) throw new Error("no album");
+  const options = { path: url, albumIdentifier: album.identifier, fileName: baseName };
+  await (message.kind === "video" ? media.saveVideo(options) : media.savePhoto(options));
+  if (!quiet) toast(t("savedToGallery"));
+  return true;
+}
+
+/** Settings → Data usage → "Save to Gallery automatically" is shown (only the Android app can). */
+export const canAutoSave = () => Boolean(appPlugin("Media"));
+
+/**
+ * The user, 2026-12-08 ("Auto save settings ပါထည့်"): a photo / video someone sends me goes into the Gallery by
+ * itself when that is on (Settings → Data usage; photos and videos apart — videos cost data). Only while the
+ * app is open (it hears new messages then); each message once (the last 300 are remembered).
+ */
+export async function autoSaveIncoming(row) {
+  if (!row?.media_path || (row.kind !== "image" && row.kind !== "video") || row.sender_id === state.me?.id) return;
+  if (localStorage.getItem(row.kind === "video" ? "autoSaveVideos" : "autoSavePhotos") !== "1" || !canAutoSave()) return;
+  const done = JSON.parse(localStorage.getItem("autoSaved") || "[]");
+  if (done.includes(row.id)) return;
+  localStorage.setItem("autoSaved", JSON.stringify([...done, row.id].slice(-300)));
+  try {
+    const ext = (row.media_path.split(".").pop() || "jpg").toLowerCase();
+    const base = `${CONFIG.APP_NAME.replace(/\s+/g, "-")}-${Date.now()}`;
+    await saveToGallery(row, await signedUrl(row.media_path, `${base}.${ext}`), base, true);
+  } catch (error) {
+    console.warn("auto save", error);
   }
 }
 

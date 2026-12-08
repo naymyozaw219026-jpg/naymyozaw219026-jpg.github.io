@@ -10,7 +10,7 @@ import {
   formatChatId, formatListTime,
 } from "./ui.js";
 import { t, getLang, setLang } from "./i18n.js";
-import { uploadAvatar, removeOldAvatars, removeMediaFiles, clearUrlCache, isPhoto } from "./media.js";
+import { uploadAvatar, removeOldAvatars, removeMediaFiles, clearUrlCache, isPhoto, canAutoSave } from "./media.js";
 import {
   pushState, enablePush, disablePush, installApp, canInstall, isStandalone, isIos, onLogout,
   sendTestNotification, checkForUpdate, notifyRating, myPushEndpoint, isNativeApp, callScreenPermission, allowCallScreen,
@@ -747,6 +747,11 @@ function dataPage(box) {
     card(t("photoQuality"),
       radios("photoQuality", [["standard", t("qualityStandard")], ["high", t("qualityHigh")]],
         localStorage.getItem("photoQuality") || "standard", (v) => localStorage.setItem("photoQuality", v))),
+    // web 1.10.9 (the user: "Auto save settings ပါထည့်"): only in the Android app (it can save into the Gallery)
+    ...(canAutoSave() ? [card(t("autoSave"),
+      toggle(t("autoSavePhotos"), null, localStorage.getItem("autoSavePhotos") === "1", (on) => localStorage.setItem("autoSavePhotos", on ? "1" : "0")),
+      toggle(t("autoSaveVideos"), t("autoSaveVideosSub"), localStorage.getItem("autoSaveVideos") === "1", (on) => localStorage.setItem("autoSaveVideos", on ? "1" : "0")),
+      el("p", { class: "note", "data-auto-save": "" }, t("autoSaveNote")))] : []),
     card(t("storage"),
       el("div", { class: "prose" },
         el("p", {}, t("storageNote", { days: CONFIG.MEDIA_KEEP_DAYS, mb: CONFIG.MAX_VIDEO_MB }))),
