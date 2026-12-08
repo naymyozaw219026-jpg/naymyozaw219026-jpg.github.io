@@ -12,7 +12,7 @@ import { sb, state, rpc } from "./db.js";
 import { CONFIG } from "./config.js";
 import { $, el, icon, avatar, personOf, toast, errorText, confirmDialog, alertDialog, trackOverlay, untrackOverlay, uuid, openSheet } from "./ui.js";
 import { t } from "./i18n.js";
-import { compressImage, videoInfo, uploadFile } from "./media.js";
+import { compressImage, isPhoto, videoInfo, uploadFile } from "./media.js";
 import { compressSupported, compressVideo, hasSound, extensionFor } from "./video.js";
 import { onChatsChange, getConversationWith, getConversations } from "./chats.js";
 import { notifyMessage } from "./push.js";
@@ -196,7 +196,7 @@ function pickFile() {
 
 async function compose(file) {
   const isVideo = file.type.startsWith("video/");
-  if (!isVideo && !file.type.startsWith("image/")) return toast(t("errFileType"));
+  if (!isVideo && !isPhoto(file)) return toast(t("errFileType"));
   let info = null;
   if (isVideo) {
     info = await videoInfo(file);

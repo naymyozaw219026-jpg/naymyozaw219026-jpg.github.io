@@ -10,7 +10,7 @@ import {
   formatChatId, formatListTime,
 } from "./ui.js";
 import { t, getLang, setLang } from "./i18n.js";
-import { uploadAvatar, removeOldAvatars, removeMediaFiles, clearUrlCache } from "./media.js";
+import { uploadAvatar, removeOldAvatars, removeMediaFiles, clearUrlCache, isPhoto } from "./media.js";
 import {
   pushState, enablePush, disablePush, installApp, canInstall, isStandalone, isIos, onLogout,
   sendTestNotification, checkForUpdate, notifyRating, myPushEndpoint, isNativeApp, callScreenPermission, allowCallScreen,
@@ -185,7 +185,7 @@ function pickAvatar() {
   input.onchange = async () => {
     const file = input.files?.[0];
     if (!file) return;
-    if (!file.type.startsWith("image/")) return toast(t("errImage"));
+    if (!isPhoto(file)) return toast(t("errImage"));
     toast(t("uploading"));
     try {
       const url = await uploadAvatar(state.me.id, file);

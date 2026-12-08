@@ -11,6 +11,47 @@ import { t } from "./i18n.js";
 
 const isHeic = (file) => /^image\/hei[cf]/i.test(file.type || "") || /\.hei[cf]$/i.test(file.name || "");
 
+/** A photo to send: "image/…" — or a HEIC photo the phone gave no type (web 1.10.7). */
+export const isPhoto = (file) => (file.type || "").startsWith("image/") || isHeic(file);
+
+/** A HEIC photo by its first bytes too (some phones' file pickers give no type and no ".heic" name). */
+async function looksHeic(file) {
+  if (isHeic(file)) return true;
+  const head = new TextDecoder("latin1").decode(await file.slice(0, 64).arrayBuffer());
+  return head.slice(4, 8) === "ftyp" && /hei[cxms]|hev[cxms]/.test(head.slice(8)) && !/avi[fs]/.test(head.slice(8));
+}
+
+/**
+ * Web 1.10.7: a HEIC photo this browser can't open (Chrome / Android) is opened by libheif in a worker
+ * (js/heic-worker.js) — so it is sent as a normal JPEG. null when that fails too.
+ */
+async function openHeic(file) {
+  if (!("Worker" in window) || !("createImageBitmap" in window) || !(await looksHeic(file))) return null;
+  const worker = new Worker(new URL("./heic-worker.js", import.meta.url), { type: "module" });
+  try {
+    const { width, height, pixels } = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("timeout")), 90000);
+      worker.onmessage = ({ data }) => {
+        clearTimeout(timer);
+        if (data.error) reject(new Error(data.error));
+        else resolve(data);
+      };
+      worker.onerror = (event) => {
+        clearTimeout(timer);
+        reject(new Error(event.message || "worker"));
+      };
+      file.arrayBuffer().then((bytes) => worker.postMessage(bytes, [bytes]), reject);
+    });
+    const bitmap = await createImageBitmap(new ImageData(pixels, width, height));
+    return { source: bitmap, width, height, done: () => bitmap.close?.() };
+  } catch (error) {
+    console.warn("HEIC photo", error);
+    return null;
+  } finally {
+    worker.terminate();   // (its memory goes with it)
+  }
+}
+
 /**
  * The picture in a file, ready to draw — or null when this browser can't open it. Web 1.10.6 (a photo that
  * "can't be opened", 2026-12-08): a phone camera's very big photo (50–200 MP) can be too much for a small
@@ -47,7 +88,8 @@ async function loadImage(file, maxSide) {
 
 /**
  * This browser can't open the photo: a JPEG / PNG / WebP of a fair size goes as it is (the other phone may
- * well show it); a HEIC photo (some phones' cameras) can't — browsers don't show those — so that is said plainly.
+ * well show it); a HEIC photo that even libheif couldn't open (see openHeic) can't — browsers don't show
+ * those — so that is said plainly.
  */
 function asItIs(file) {
   if (isHeic(file)) throw new Error(t("errImageHeic"));
@@ -60,7 +102,7 @@ function asItIs(file) {
 /** Resizes a photo to at most maxSide pixels and saves it as JPEG. -> { blob, width, height, mime } */
 export async function compressImage(file, maxSide = CONFIG.IMAGE_MAX_SIDE, quality = 0.82) {
   if (!file?.size) throw new Error(t("errImageEmpty"));   // (a Google Photos picture not on the phone yet)
-  const image = await loadImage(file, maxSide);
+  const image = (await loadImage(file, maxSide)) || (await openHeic(file));
   if (!image) return asItIs(file);
   try {
     // Small GIFs keep their animation.

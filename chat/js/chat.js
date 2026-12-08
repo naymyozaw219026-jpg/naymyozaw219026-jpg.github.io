@@ -8,7 +8,7 @@ import {
 import { t } from "./i18n.js";
 import { getConversation, getConversations, loadChats, refreshChats, deleteChat } from "./chats.js";
 import { isOnline, onPresence } from "./presence.js";
-import { compressImage, videoInfo, uploadFile, mediaContent, openViewer, saveMedia, removeMediaFiles, signedUrl } from "./media.js";
+import { compressImage, isPhoto, videoInfo, uploadFile, mediaContent, openViewer, saveMedia, removeMediaFiles, signedUrl } from "./media.js";
 import { compressSupported, shouldCompress, compressVideo, hasSound, extensionFor } from "./video.js";
 import { openReport } from "./report.js";
 import { storyReplyQuote } from "./stories.js";
@@ -538,7 +538,7 @@ async function sendFiles(files) {
   if (files.length > 10) toast(t("maxTenFiles"));
   for (const file of list) {
     const isVideo = file.type.startsWith("video/");
-    const isImage = file.type.startsWith("image/");
+    const isImage = isPhoto(file);
     if (!isVideo && !isImage) {
       toast(t("errFileType"));
       continue;
