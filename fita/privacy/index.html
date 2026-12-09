@@ -46,11 +46,17 @@ You can create an account with a username and password, or with Google.</p>
     login service. We use this to create your account and let people you know find you by username or Chat ID.</li>
   <li><b>Google sign-in</b> (only if you use it): the email address and name of your Google account, which Google
     gives us when you log in with Google. We never see your Google password.</li>
-  <li><b>Messages, photos and videos:</b> what you send in a chat, and whether it has been read. They are stored so the two
-    people in the chat can read them. Photos and videos are deleted automatically after 30 days.</li>
+  <li><b>Messages, photos, videos and voice messages:</b> what you send in a chat (also reactions), and whether it has
+    been read. They are stored so the people in the chat — the two of you, or the members of a group — can read them.
+    Photos, videos and voice messages are deleted automatically after 30 days.</li>
+  <li><b>Groups:</b> the group's name and photo, who is in it and who is an admin. Members of a group can see each
+    other's names and profile photos.</li>
   <li><b>Calls:</b> a call history (who called whom, when, how long, and missed calls). The sound and picture of a call go
-    straight between the two phones, or through a relay server when a direct connection is not possible. Calls are
-    <b>never recorded or stored</b>.</li>
+    straight between the phones in the call, or through a relay server when a direct connection is not possible. Calls
+    are <b>never recorded or stored</b>.</li>
+  <li><b>Stories</b> (only if you post one): the photo, video or text you share, and who has seen it. Only people you
+    have written to can see your story (never people you blocked), only you see who has seen it, and it is deleted
+    automatically after 24 hours.</li>
   <li><b>Online status:</b> when you were last online. You can hide it in Settings → Show when I'm online.</li>
   <li><b>Notifications:</b> if you turn them on, a technical address from your browser's notification service — in the
     Android app, a notification token from Google's Firebase Cloud Messaging — so we can send you notifications about new
@@ -85,8 +91,8 @@ it goes into a "Fita chat" album on your phone. The app does not ask to read you
 <h2>Where your data is stored and who can see it</h2>
 <ul>
   <li>Data is stored with <b>Supabase</b> (cloud database and file storage) in Southeast Asia (Singapore).</li>
-  <li>Only the two people in a chat can read it. Messages are not end-to-end encrypted: the app owner, who runs the
-    database, can technically access it.</li>
+  <li>Only the people in a chat (the two of you, or the members of a group) can read it. Messages are not end-to-end
+    encrypted: the app owner, who runs the database, can technically access it.</li>
   <li>Everything is sent encrypted (HTTPS). Calls are encrypted (WebRTC).</li>
 </ul>
 
@@ -99,10 +105,14 @@ browser's notification service (for example Google, for Chrome), a call relay se
 requests on to Supabase and keeps nothing).</p>
 
 <h2>Keeping and deleting your data</h2>
-<p>We keep your data while your account exists. Photos and videos are deleted after 30 days.</p>
+<p>We keep your data while your account exists. Photos, videos and voice messages are deleted after 30 days, and
+stories after 24 hours. Short technical records (failed login tries, password reset codes, which notifications were
+sent) are deleted within 3 days.</p>
 <p>To delete your account, open the app and go to <b>Profile → Privacy &amp; Security → Delete account</b>. This
-immediately and permanently deletes your account, profile and photo, your chats (also for the other person), messages,
-the photos and videos you sent, your call history, your rating and notification settings. If you can't open the app, see
+immediately and permanently deletes your account, profile and photo, your one-to-one chats (also for the other person),
+your messages (also in groups, which you leave), the photos, videos and voice messages you sent, your stories, your call
+history, your rating and notification settings. Files that can no longer be opened (for example from a deleted chat or
+story) are removed from storage within 30 days. If you can't open the app, see
 <a href="https://naymyozaw219026-jpg.github.io/fita/delete-account/">how to ask us to delete your account</a>.</p>
 
 <h2>Children</h2>
@@ -134,11 +144,16 @@ Username နဲ့ password (သို့) Google နဲ့ အကောင့�
     Block ထားသူကတော့ ဘယ်တော့မှ မမြင်ရပါ။</li>
   <li><b>Google နဲ့ ဝင်ရင်</b> (သုံးမှ): Google က ပေးတဲ့ ခင်ဗျား Google အကောင့်ရဲ့ email နဲ့ နာမည်။ Google password ကို
     ဘယ်တော့မှ မမြင်ရပါ။</li>
-  <li><b>စာ၊ ဓာတ်ပုံ၊ ဗီဒီယို:</b> chat ထဲ ပို့တာတွေနဲ့ ဖတ်ပြီး/မဖတ်ရသေး။ Chat ထဲက လူနှစ်ယောက် ဖတ်လို့ရအောင် သိမ်းပါတယ်။
-    ဓာတ်ပုံ/ဗီဒီယိုတွေကို ရက် ၃၀ ကြာရင် အလိုလို ဖျက်ပါတယ်။</li>
+  <li><b>စာ၊ ဓာတ်ပုံ၊ ဗီဒီယို၊ အသံ message:</b> chat ထဲ ပို့တာတွေ (reaction တွေပါ) နဲ့ ဖတ်ပြီး/မဖတ်ရသေး။ Chat ထဲက လူတွေ
+    (နှစ်ယောက်၊ ဒါမှမဟုတ် group ထဲက member တွေ) ဖတ်လို့ရအောင် သိမ်းပါတယ်။ ဓာတ်ပုံ/ဗီဒီယို/အသံ message တွေကို ရက် ၃၀
+    ကြာရင် အလိုလို ဖျက်ပါတယ်။</li>
+  <li><b>Group:</b> group နာမည်နဲ့ ပုံ၊ ဘယ်သူတွေ ပါလဲ၊ ဘယ်သူ admin လဲ။ Group member တွေက တစ်ယောက်နဲ့တစ်ယောက်ရဲ့ နာမည်နဲ့
+    profile ပုံကို မြင်ရပါတယ်။</li>
   <li><b>ဖုန်းခေါ်မှု:</b> ခေါ်ဆိုမှု မှတ်တမ်း (ဘယ်သူ ဘယ်သူ့ကို ဘယ်အချိန် ဘယ်လောက်ကြာ ခေါ်လဲ၊ လွတ်သွားတဲ့ call)။
-    အသံနဲ့ ရုပ်ပုံက ဖုန်းနှစ်လုံးကြား တိုက်ရိုက် (မရရင် relay server ကနေ) သွားပါတယ်။ Call တွေကို
+    အသံနဲ့ ရုပ်ပုံက call ထဲက ဖုန်းတွေကြား တိုက်ရိုက် (မရရင် relay server ကနေ) သွားပါတယ်။ Call တွေကို
     <b>ဘယ်တော့မှ အသံ/ဗီဒီယို မှတ်တမ်း မတင်ပါ</b>။</li>
+  <li><b>Story</b> (တင်မှ): ကိုယ်မျှဝေတဲ့ ဓာတ်ပုံ၊ ဗီဒီယို (သို့) စာနဲ့ ဘယ်သူ ကြည့်ပြီးလဲ။ ကိုယ် စာပို့ဖူးတဲ့သူတွေပဲ မြင်ရပြီး
+    (Block ထားသူ ဘယ်တော့မှ မမြင်ရ)၊ ဘယ်သူ ကြည့်ပြီးလဲကို ကိုယ်တိုင်ပဲ မြင်ရပါတယ်။ ၂၄ နာရီ ကြာရင် အလိုလို ပျက်ပါတယ်။</li>
   <li><b>Online အခြေအနေ:</b> နောက်ဆုံး online ဖြစ်ခဲ့ချိန်။ Settings → Online ပြမယ် မှာ ဖျောက်ထားလို့ရပါတယ်။</li>
   <li><b>Notification:</b> ဖွင့်ထားရင် notification ပို့ဖို့ browser ရဲ့ notification service လိပ်စာ — Android app မှာတော့
     Google ရဲ့ Firebase Cloud Messaging က ပေးတဲ့ notification token။ စာ / call အသစ် အကြောင်းကြားဖို့နဲ့ ဖုန်းဝင်ရင် ပြဖို့ပါ။</li>
@@ -169,8 +184,8 @@ QR ကုဒ် scan ဖတ်ဖို့လည်း camera ကို သု�
 <h2>Data ဘယ်မှာ သိမ်းလဲ၊ ဘယ်သူ မြင်လဲ</h2>
 <ul>
   <li><b>Supabase</b> (cloud database နဲ့ ဖိုင်သိမ်းတဲ့နေရာ)၊ အရှေ့တောင်အာရှ (Singapore) မှာ သိမ်းပါတယ်။</li>
-  <li>Chat တစ်ခုကို အဲဒီထဲက လူနှစ်ယောက်ပဲ ဖတ်လို့ရပါတယ်။ End-to-end encryption မဟုတ်လို့ database ကို ထိန်းတဲ့ app
-    ပိုင်ရှင်က နည်းပညာအရ ကြည့်လို့ရပါတယ်။</li>
+  <li>Chat တစ်ခုကို အဲဒီထဲက လူတွေ (နှစ်ယောက်၊ ဒါမှမဟုတ် group member တွေ) ပဲ ဖတ်လို့ရပါတယ်။ End-to-end encryption
+    မဟုတ်လို့ database ကို ထိန်းတဲ့ app ပိုင်ရှင်က နည်းပညာအရ ကြည့်လို့ရပါတယ်။</li>
   <li>အားလုံးကို encrypt လုပ်ပြီး (HTTPS) ပို့ပါတယ်။ Call တွေလည်း encrypt လုပ်ထားပါတယ် (WebRTC)။</li>
 </ul>
 
@@ -182,10 +197,12 @@ Google)၊ လိုအပ်ရင် call relay service (Cloudflare)၊ Cloudf
 app ရဲ့ request တွေကို Supabase ဆီ ဖြတ်ပို့ပေးရုံ၊ ဘာမှ မသိမ်း)။</p>
 
 <h2>သိမ်းထားချိန်နဲ့ ဖျက်ခြင်း</h2>
-<p>အကောင့်ရှိနေသရွေ့ သိမ်းထားပါတယ်။ ဓာတ်ပုံ/ဗီဒီယိုကို ရက် ၃၀ ကြာရင် ဖျက်ပါတယ်။</p>
+<p>အကောင့်ရှိနေသရွေ့ သိမ်းထားပါတယ်။ ဓာတ်ပုံ/ဗီဒီယို/အသံ message ကို ရက် ၃၀၊ story ကို ၂၄ နာရီ ကြာရင် ဖျက်ပါတယ်။
+နည်းပညာ မှတ်တမ်း တိုတိုလေးတွေ (login မှားတာ၊ password reset code၊ ဘယ် notification ပို့ပြီးလဲ) ကို ၃ ရက်အတွင်း ဖျက်ပါတယ်။</p>
 <p>အကောင့်ဖျက်ရန်: app ထဲမှာ <b>Profile → Privacy &amp; Security → အကောင့် ဖျက်မယ်</b>။ အကောင့်၊ profile နဲ့ ဓာတ်ပုံ၊
-chat တွေ (တစ်ဖက်လူဆီကပါ)၊ စာတွေ၊ ကိုယ်ပို့ထားတဲ့ ဓာတ်ပုံ/ဗီဒီယို၊ call မှတ်တမ်း၊ အမှတ်ပေးချက်နဲ့ notification setting တွေ
-ချက်ချင်း အပြီးတိုင် ပျက်ပါတယ်။ App ဖွင့်လို့ မရရင်
+တစ်ယောက်ချင်း chat တွေ (တစ်ဖက်လူဆီကပါ)၊ ကိုယ့်စာတွေ (group ထဲကပါ — group တွေကနေ ထွက်ပါမယ်)၊ ကိုယ်ပို့ထားတဲ့
+ဓာတ်ပုံ/ဗီဒီယို/အသံ message၊ story၊ call မှတ်တမ်း၊ အမှတ်ပေးချက်နဲ့ notification setting တွေ ချက်ချင်း အပြီးတိုင် ပျက်ပါတယ်။
+ဖွင့်လို့ မရတော့တဲ့ ဖိုင်တွေ (ဥပမာ ဖျက်ပြီးသား chat (သို့) story ထဲက) ကို ရက် ၃၀ အတွင်း storage ကနေ ဖျက်ပါတယ်။ App ဖွင့်လို့ မရရင်
 <a href="https://naymyozaw219026-jpg.github.io/fita/delete-account/">ဖျက်ပေးဖို့ တောင်းနည်း</a> ကို ကြည့်ပါ။</p>
 
 <h2>ကလေးများ</h2>
