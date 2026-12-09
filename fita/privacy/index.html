@@ -44,8 +44,8 @@ You can create an account with a username and password, or with Google.</p>
     see it and find you by it, like by your username. You choose who can see your phone number (everyone, the people you
     have written to, or only you); people you block never see it. Your password is stored only as a secure hash by our
     login service. We use this to create your account and let people you know find you by username or Chat ID.</li>
-  <li><b>Google sign-in</b> (only if you use it): the email address and name of your Google account, which Google
-    gives us when you log in with Google. We never see your Google password.</li>
+  <li><b>Google sign-in</b> (only if you use it): the email address, name and profile picture of your Google account
+    and its Google account ID, which Google gives us when you log in with Google. We never see your Google password.</li>
   <li><b>Messages, photos, videos and voice messages:</b> what you send in a chat (also reactions), and whether it has
     been read. They are stored so the people in the chat — the two of you, or the members of a group — can read them.
     Photos, videos and voice messages are deleted automatically after 30 days.</li>
@@ -53,7 +53,9 @@ You can create an account with a username and password, or with Google.</p>
     other's names and profile photos.</li>
   <li><b>Calls:</b> a call history (who called whom, when, how long, and missed calls). The sound and picture of a call go
     straight between the phones in the call, or through a relay server when a direct connection is not possible. Calls
-    are <b>never recorded or stored</b>.</li>
+    are <b>never recorded or stored</b>. To connect a call, the phones exchange connection details through our server,
+    including their internet (IP) addresses — in a direct call, the other phone can see your internet address. These
+    details are deleted after the call.</li>
   <li><b>Stories</b> (only if you post one): the photo, video or text you share, and who has seen it. Only people you
     have written to can see your story (never people you blocked), only you see who has seen it, and it is deleted
     automatically after 24 hours.</li>
@@ -101,13 +103,14 @@ it goes into a "Fita chat" album on your phone. The app does not ask to read you
 data only for that: Supabase (database, storage, login), Google (sign-in with Google; Firebase Cloud Messaging for the
 Android app's notifications and calls; Gmail to send password reset codes), GitHub Pages (hosts the app's files), your
 browser's notification service (for example Google, for Chrome), a call relay service when one is needed
-(Cloudflare), and Cloudflare (only on phones that cannot reach Supabase directly, for example in Myanmar: it passes the app's
-requests on to Supabase and keeps nothing).</p>
+(Cloudflare), Google's STUN servers (they help two phones find a direct way to each other for a call and see only your
+internet address), and Cloudflare (only on phones that cannot reach Supabase directly, for example in Myanmar: it passes
+the app's requests on to Supabase and keeps nothing).</p>
 
 <h2>Keeping and deleting your data</h2>
 <p>We keep your data while your account exists. Photos, videos and voice messages are deleted after 30 days, and
-stories after 24 hours. Short technical records (failed login tries, password reset codes, which notifications were
-sent) are deleted within 3 days.</p>
+stories after 24 hours. Short technical records (call connection details, failed login tries, password reset codes,
+which notifications were sent) are deleted within 3 days.</p>
 <p>To delete your account, open the app and go to <b>Profile → Privacy &amp; Security → Delete account</b>. This
 immediately and permanently deletes your account, profile and photo, your one-to-one chats (also for the other person),
 your messages (also in groups, which you leave), the photos, videos and voice messages you sent, your stories, your call
@@ -142,8 +145,8 @@ Username နဲ့ password (သို့) Google နဲ့ အကောင့�
     Password ကို login service က လုံခြုံတဲ့ hash အဖြစ်ပဲ သိမ်းပါတယ်။ အကောင့်ဖွင့်ဖို့နဲ့ သိတဲ့သူတွေက username (သို့) Chat ID နဲ့
     ရှာတွေ့ဖို့ သုံးပါတယ်။ ဖုန်းနံပါတ်ကို ဘယ်သူ မြင်ရမလဲ (လူတိုင်း / ကိုယ် စာပို့ဖူးသူ / ကိုယ်ပဲ) ကိုယ်တိုင် ရွေးလို့ရပြီး
     Block ထားသူကတော့ ဘယ်တော့မှ မမြင်ရပါ။</li>
-  <li><b>Google နဲ့ ဝင်ရင်</b> (သုံးမှ): Google က ပေးတဲ့ ခင်ဗျား Google အကောင့်ရဲ့ email နဲ့ နာမည်။ Google password ကို
-    ဘယ်တော့မှ မမြင်ရပါ။</li>
+  <li><b>Google နဲ့ ဝင်ရင်</b> (သုံးမှ): Google က ပေးတဲ့ ခင်ဗျား Google အကောင့်ရဲ့ email၊ နာမည်၊ profile ပုံနဲ့ Google account ID။
+    Google password ကို ဘယ်တော့မှ မမြင်ရပါ။</li>
   <li><b>စာ၊ ဓာတ်ပုံ၊ ဗီဒီယို၊ အသံ message:</b> chat ထဲ ပို့တာတွေ (reaction တွေပါ) နဲ့ ဖတ်ပြီး/မဖတ်ရသေး။ Chat ထဲက လူတွေ
     (နှစ်ယောက်၊ ဒါမှမဟုတ် group ထဲက member တွေ) ဖတ်လို့ရအောင် သိမ်းပါတယ်။ ဓာတ်ပုံ/ဗီဒီယို/အသံ message တွေကို ရက် ၃၀
     ကြာရင် အလိုလို ဖျက်ပါတယ်။</li>
@@ -151,7 +154,9 @@ Username နဲ့ password (သို့) Google နဲ့ အကောင့�
     profile ပုံကို မြင်ရပါတယ်။</li>
   <li><b>ဖုန်းခေါ်မှု:</b> ခေါ်ဆိုမှု မှတ်တမ်း (ဘယ်သူ ဘယ်သူ့ကို ဘယ်အချိန် ဘယ်လောက်ကြာ ခေါ်လဲ၊ လွတ်သွားတဲ့ call)။
     အသံနဲ့ ရုပ်ပုံက call ထဲက ဖုန်းတွေကြား တိုက်ရိုက် (မရရင် relay server ကနေ) သွားပါတယ်။ Call တွေကို
-    <b>ဘယ်တော့မှ အသံ/ဗီဒီယို မှတ်တမ်း မတင်ပါ</b>။</li>
+    <b>ဘယ်တော့မှ အသံ/ဗီဒီယို မှတ်တမ်း မတင်ပါ</b>။ Call ချိတ်ဖို့ ဖုန်းတွေက ကျွန်ုပ်တို့ server ကနေ ချိတ်ဆက်ရေး
+    အချက်အလက် (internet လိပ်စာ (IP) တွေ ပါ) ဖလှယ်ပါတယ် — တိုက်ရိုက် call မှာ တစ်ဖက်ဖုန်းက ခင်ဗျားရဲ့ internet လိပ်စာကို
+    မြင်နိုင်ပါတယ်။ Call ပြီးရင် ဒီအချက်အလက်တွေကို ဖျက်ပါတယ်။</li>
   <li><b>Story</b> (တင်မှ): ကိုယ်မျှဝေတဲ့ ဓာတ်ပုံ၊ ဗီဒီယို (သို့) စာနဲ့ ဘယ်သူ ကြည့်ပြီးလဲ။ ကိုယ် စာပို့ဖူးတဲ့သူတွေပဲ မြင်ရပြီး
     (Block ထားသူ ဘယ်တော့မှ မမြင်ရ)၊ ဘယ်သူ ကြည့်ပြီးလဲကို ကိုယ်တိုင်ပဲ မြင်ရပါတယ်။ ၂၄ နာရီ ကြာရင် အလိုလို ပျက်ပါတယ်။</li>
   <li><b>Online အခြေအနေ:</b> နောက်ဆုံး online ဖြစ်ခဲ့ချိန်။ Settings → Online ပြမယ် မှာ ဖျောက်ထားလို့ရပါတယ်။</li>
@@ -193,12 +198,14 @@ QR ကုဒ် scan ဖတ်ဖို့လည်း camera ကို သု�
 <p>Data ကို ဘယ်တော့မှ မရောင်းပါ၊ ကြော်ငြာအတွက် မမျှဝေပါ။ App အလုပ်လုပ်ဖို့ ဒီ service တွေကိုပဲ သုံးပါတယ်: Supabase
 (database၊ ဖိုင်၊ login)၊ Google (Google နဲ့ ဝင်တာ၊ Android app ရဲ့ notification နဲ့ call အတွက် Firebase Cloud Messaging၊
 password reset code ပို့ဖို့ Gmail)၊ GitHub Pages (app ဖိုင်တွေ တင်ထားတဲ့နေရာ)၊ browser ရဲ့ notification service (ဥပမာ Chrome အတွက်
-Google)၊ လိုအပ်ရင် call relay service (Cloudflare)၊ Cloudflare (Supabase ကို တိုက်ရိုက် မရောက်နိုင်တဲ့ ဖုန်းတွေမှာပဲ — ဥပမာ မြန်မာ —
+Google)၊ လိုအပ်ရင် call relay service (Cloudflare)၊ Google ရဲ့ STUN server (call အတွက် ဖုန်းနှစ်လုံး တိုက်ရိုက် ချိတ်လမ်း
+ရှာပေးတာ — internet လိပ်စာကိုပဲ မြင်ပါတယ်)၊ Cloudflare (Supabase ကို တိုက်ရိုက် မရောက်နိုင်တဲ့ ဖုန်းတွေမှာပဲ — ဥပမာ မြန်မာ —
 app ရဲ့ request တွေကို Supabase ဆီ ဖြတ်ပို့ပေးရုံ၊ ဘာမှ မသိမ်း)။</p>
 
 <h2>သိမ်းထားချိန်နဲ့ ဖျက်ခြင်း</h2>
 <p>အကောင့်ရှိနေသရွေ့ သိမ်းထားပါတယ်။ ဓာတ်ပုံ/ဗီဒီယို/အသံ message ကို ရက် ၃၀၊ story ကို ၂၄ နာရီ ကြာရင် ဖျက်ပါတယ်။
-နည်းပညာ မှတ်တမ်း တိုတိုလေးတွေ (login မှားတာ၊ password reset code၊ ဘယ် notification ပို့ပြီးလဲ) ကို ၃ ရက်အတွင်း ဖျက်ပါတယ်။</p>
+နည်းပညာ မှတ်တမ်း တိုတိုလေးတွေ (call ချိတ်ဆက်ရေး အချက်အလက်၊ login မှားတာ၊ password reset code၊ ဘယ် notification ပို့ပြီးလဲ) ကို
+၃ ရက်အတွင်း ဖျက်ပါတယ်။</p>
 <p>အကောင့်ဖျက်ရန်: app ထဲမှာ <b>Profile → Privacy &amp; Security → အကောင့် ဖျက်မယ်</b>။ အကောင့်၊ profile နဲ့ ဓာတ်ပုံ၊
 တစ်ယောက်ချင်း chat တွေ (တစ်ဖက်လူဆီကပါ)၊ ကိုယ့်စာတွေ (group ထဲကပါ — group တွေကနေ ထွက်ပါမယ်)၊ ကိုယ်ပို့ထားတဲ့
 ဓာတ်ပုံ/ဗီဒီယို/အသံ message၊ story၊ call မှတ်တမ်း၊ အမှတ်ပေးချက်နဲ့ notification setting တွေ ချက်ချင်း အပြီးတိုင် ပျက်ပါတယ်။
