@@ -1,6 +1,6 @@
 // Service worker: lets the app open without internet (shows the last version) and shows
 // notifications for new messages and calls when the app is closed.
-const CACHE = "fita-1.10.9";
+const CACHE = "fita-1.10.10";
 const SHELL = [
   "./",
   "index.html",

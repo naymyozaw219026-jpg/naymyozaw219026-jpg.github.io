@@ -76,7 +76,7 @@ export function stopCallService() {
 export function resync() {
   prefetchIce();
   if (active) refreshActive();
-  else checkRinging();
+  else checkRinging().catch(() => {});   // (no internet: next time)
 }
 
 export function inCall() {
@@ -90,20 +90,24 @@ export function inCall() {
 /** A call to me that is ringing right now (e.g. the app was opened from the notification). */
 async function checkRinging() {
   if (!state.me || active || pending || incoming) return;
+  // web 1.10.10: the login may end while this waits (back on the screen after being logged out elsewhere)
+  const myId = state.me.id;
+  const stillMe = () => state.me?.id === myId;
   const since = new Date(Date.now() - 55000).toISOString();
   const { data } = await sb
     .from("calls")
     .select("*")
-    .eq("callee_id", state.me.id)
+    .eq("callee_id", myId)
     .eq("status", "ringing")
     .gt("created_at", since)
     .order("created_at", { ascending: false })
     .limit(1);
+  if (!stillMe()) return;
   if (data?.[0] && !active && !incoming) return showIncoming(data[0]);
   // a group call ringing for me
-  const { data: parts } = await sb.from("call_participants").select("*").eq("user_id", state.me.id).eq("status", "ringing")
+  const { data: parts } = await sb.from("call_participants").select("*").eq("user_id", myId).eq("status", "ringing")
     .gt("invited_at", since).order("invited_at", { ascending: false }).limit(1);
-  if (parts?.[0] && !active && !pending && !incoming) await ringForGroupCall(parts[0]);
+  if (parts?.[0] && stillMe() && !active && !pending && !incoming) await ringForGroupCall(parts[0]);
 }
 
 /** Every change to a call I am part of (from realtime.js). */

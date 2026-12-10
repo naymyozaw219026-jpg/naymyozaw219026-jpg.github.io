@@ -142,6 +142,16 @@
       </div>
     </section>
 
+    <!-- web 1.10.10: logged in, but the account could not be loaded (no internet) — it tries again by itself -->
+    <section id="screen-connecting" class="screen center-screen" hidden>
+      <div class="card setup-card">
+        <img src="icons/icon-96.png" alt="" width="72" height="72">
+        <h1 data-i18n="connectingTitle"></h1>
+        <p data-i18n="connectingText"></p>
+        <button id="btn-connect-retry" class="btn primary" type="button" data-i18n="connectingRetry"></button>
+      </div>
+    </section>
+
     <!-- Log in -->
     <section id="screen-login" class="screen auth-screen" hidden>
       <div class="auth-scroll">

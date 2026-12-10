@@ -269,6 +269,7 @@ input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width:
 .setup-card img { border-radius: 18px; margin-bottom: 12px; }
 .setup-card h1 { font-size: 1.3rem; margin-bottom: 8px; }
 .setup-card p { color: var(--text-2); }
+.setup-card .btn { margin-top: 18px; }   /* web 1.10.10: "Can't connect" — Try again */
 
 /* ---------- headers ---------- */
 

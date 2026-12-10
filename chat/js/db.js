@@ -169,3 +169,20 @@ export async function loadMe() {
   state.me = data;
   return data;
 }
+
+// Web 1.10.10 (audit #2, #13): what the login server says about this phone's login. Only these answers
+// mean the login has really ended — logged out from another device (Settings › Manage devices), the
+// account deleted, or the login renewed elsewhere. Anything else (no internet, the server did not answer)
+// is not a reason to log anyone out.
+const LOGIN_GONE = new Set(["session_not_found", "user_not_found", "refresh_token_not_found", "refresh_token_already_used"]);
+
+/** "ok" (the login is valid), "gone" (it has ended on the server) or "offline" (no clear answer). */
+export async function checkLogin() {
+  try {
+    const { data, error } = await sb.auth.getUser();
+    if (!error && data?.user) return "ok";
+    return error?.name === "AuthSessionMissingError" || LOGIN_GONE.has(error?.code) ? "gone" : "offline";
+  } catch {
+    return "offline";
+  }
+}

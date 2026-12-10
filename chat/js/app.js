@@ -2,7 +2,7 @@
 //
 // Pages are chosen by the address (#/chats, #/chat/<id>, #/settings/account, ...), so the
 // phone's Back button, reloading, and links from notifications all work.
-import { sb, state, isConfigured, loadMe, checkRoute, routeKnown, googleAnswer } from "./db.js";
+import { sb, state, isConfigured, loadMe, checkLogin, checkRoute, routeKnown, googleAnswer } from "./db.js";
 import { applyI18n, getLang, t } from "./i18n.js";
 import { $, $$, showScreen, toast, errorText, overlayOpen, alertDialog } from "./ui.js";
 import { CONFIG } from "./config.js";
@@ -34,6 +34,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 let navigatedInApp = false;
 let servicesRunning = false;
 let meLoading = false;   // setSession is loading the profile of the login
+let sessionRun = 0;      // each setSession() call: one that finishes after a newer one changes nothing
+// web 1.10.10 (audit #13): the account could not be loaded (no internet, the server did not answer) —
+// still logged in: a "Can't connect" page with "Try again", and the app tries again by itself
+let meFailed = false;
+let retryTimer = 0;
+let retryDelay = 0;
 
 function go(hash, { replace = false } = {}) {
   if (location.hash === hash) route();
@@ -69,6 +75,12 @@ function route() {
   }
   // (logged in, the profile still loading: setSession shows the page once it is there — not "pick a username")
   if (meLoading) return;
+  if (meFailed) {   // web 1.10.10: logged in, the account could not be loaded yet — it tries again
+    chat.closeChat();
+    show("connecting");
+    $("#btn-connect-retry").disabled = false;
+    return;
+  }
   if (!state.me?.username) {   // a Google account that has not picked a username yet
     if (page !== "username") return go("#/username", { replace: true });
     show("username");
@@ -144,6 +156,69 @@ function route() {
   }
 }
 
+/**
+ * The profile of this login (web 1.10.10, audit #13): "ok", "gone" (the login server says this login has
+ * ended) or "offline" (no internet, the server did not answer — nothing is wrong with the account).
+ */
+async function loadAccount() {
+  try {
+    if (await loadMe()) return "ok";
+  } catch {
+    return "offline";
+  }
+  // no profile came back: ask the login server before deciding anything
+  const login = await checkLogin();
+  if (login !== "ok") return login;
+  try {
+    return (await loadMe()) ? "ok" : "gone";   // the login is fine: once more (the first answer may have come without it)
+  } catch {
+    return "offline";
+  }
+}
+
+/**
+ * The login has ended on the server (logged out from another device, the account deleted): off this phone
+ * only — never every device. Another account saved on this phone opens instead, if there is one.
+ */
+async function loginEnded(id) {
+  toast(t("loginEnded"), 8000);
+  if (id && await accounts.accountGone(id)) return;   // (the app starts again with that account)
+  await sb.auth.signOut({ scope: "local" }).catch(() => {});
+  // at start the app does not listen for log outs yet (boot): the login page comes from here
+  if (state.session) await setSession(null);
+}
+
+function retryAccountSoon() {
+  clearTimeout(retryTimer);
+  retryDelay = Math.min(retryDelay ? retryDelay * 2 : 3000, 30000);   // 3 s, 6 s, 12 s, 24 s, then every 30 s
+  retryTimer = setTimeout(retryAccount, retryDelay);
+}
+
+function retryAccount() {
+  if (!meFailed || meLoading || !state.session) return;
+  clearTimeout(retryTimer);
+  $("#btn-connect-retry").disabled = true;
+  setSession(state.session);
+}
+
+// web 1.10.10 (audit #2): a login ended on another device (Settings › Manage devices) or a deleted account
+// leaves this phone at once — not up to an hour later, when the login would next be renewed. The app asks
+// the login server when it starts and whenever it comes back to the screen.
+let loginCheck = null;
+let loginCheckedAt = 0;
+function checkLoginNow() {
+  if (!state.me || loginCheck || Date.now() - loginCheckedAt < 5000) return;
+  const id = state.me.id;
+  loginCheck = checkLogin()
+    .then((answer) => {
+      loginCheckedAt = Date.now();
+      if (answer === "gone" && state.me?.id === id) return loginEnded(id);
+    })
+    .finally(() => {
+      loginCheck = null;
+    });
+}
+
 /** At start and whenever someone logs in or out. */
 async function setSession(session) {
   const userId = session?.user?.id ?? null;
@@ -151,25 +226,32 @@ async function setSession(session) {
   state.session = session;
   if (userId && userId === previousId && state.me) return;   // same person (token refresh etc.)
 
+  const run = ++sessionRun;
   stopServices();
   state.me = null;
+  meFailed = false;
+  clearTimeout(retryTimer);
   if (!session) {
+    meLoading = false;
     route();
     return;
   }
   meLoading = true;
-  try {
-    await loadMe();
-  } catch (error) {
-    toast(errorText(error), 6000);
-  } finally {
-    meLoading = false;
-  }
-  if (!state.me) {
-    toast(t("errNoProfile"), 8000);
-    await sb.auth.signOut();
+  const result = await loadAccount();
+  if (run !== sessionRun) return;   // a newer login / logout came meanwhile: that one counts
+  meLoading = false;
+  if (result === "gone") {
+    // before 1.10.10 any failure here logged the person out on every device (signOut() without a scope)
+    await loginEnded(userId);
     return;
   }
+  if (result === "offline") {
+    meFailed = true;
+    route();
+    retryAccountSoon();
+    return;
+  }
+  retryDelay = 0;
   // opened from a call notification: the call (and its own camera question) comes first
   const fromCall = location.hash.startsWith("#/call/");
   accounts.remember();   // web 1.9.0: this account is in the list of accounts on this phone
@@ -182,6 +264,7 @@ async function setSession(session) {
   route();
   showIntro();
   askMediaOnce(fromCall ? 8000 : 1500);
+  setTimeout(checkLoginNow, 2000);   // web 1.10.10: a login kept on this phone may have ended meanwhile
 }
 
 /**
@@ -302,9 +385,18 @@ async function boot() {
   push.registerServiceWorker();
   watchForUpdates(appIsBusy);
   initNetwork();
-  onBackOnline(() => chat.retryFailed());
+  onBackOnline(() => {
+    chat.retryFailed();
+    retryAccount();   // web 1.10.10: the account could not be loaded before — now it can
+  });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") chat.retryFailed();
+    if (document.visibilityState !== "visible") return;
+    chat.retryFailed();
+    retryAccount();
+  });
+  $("#btn-connect-retry").addEventListener("click", () => {
+    retryDelay = 0;
+    retryAccount();
   });
 
   if (!isConfigured) {
@@ -372,6 +464,7 @@ async function boot() {
       chats.refreshChats();
       chat.resync();
       calls.resync();
+      checkLoginNow();   // web 1.10.10 (audit #2): logged out from another device meanwhile?
     }
   });
   document.addEventListener("langchange", () => {

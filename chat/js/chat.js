@@ -275,6 +275,9 @@ export function closeChat() {
 }
 
 function renderHeader() {
+  // web 1.10.10 (audit #7): the chat may be closed (or still opening) when a late answer arrives —
+  // e.g. a group's members, reloaded after someone joined, just after leaving the chat
+  if (!current?.conv) return;
   const conv = current.conv;
   const group = isGroup(conv);
   $("#chat-avatar").replaceChildren(group ? groupAvatar(conv, "sm") : avatar(personOf(conv, "other_"), "sm", isOnline(conv.other_id)));
