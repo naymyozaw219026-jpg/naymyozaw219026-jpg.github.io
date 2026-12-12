@@ -56,6 +56,9 @@ function answeredInApp({ callId, name, video }) {
   hideSplash();
 }
 
+/** Web 1.10.13: an Answer that opened the app is on the screen (app.js: no kept chat list first). */
+export const answering = () => Boolean(early);
+
 /** The early call screen goes (logged out, nobody answered in time): its camera / microphone close. */
 export function dropEarlyAnswer(tell = false) {
   const pre = takeEarly();

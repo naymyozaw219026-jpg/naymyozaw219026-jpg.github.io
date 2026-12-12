@@ -346,14 +346,18 @@ function stopServices() {
  * Web 1.10.12 (FAST-START-PLAN.md B): logged in on this phone and opened on the chat list — the list kept
  * from last time shows at once (no logo while the login and the newest list come). Not on the first start,
  * not when opened on another page (a chat, a call, a link) or back from Google: as before.
+ * Web 1.10.13: not when Answer on the Android app's own call screen opened the app — the call screen
+ * comes straight after the logo then, without the list for a moment first (seen on a phone, 2026-12-13).
  */
-function showKeptStart() {
+async function showKeptStart() {
   if (googleAnswer) return;
   const [page = "chats"] = (location.hash || "#/chats").slice(2).split("/");
   if (page !== "chats") return;
   const login = savedLogin();
   const kept = keptForStart(login?.user?.id);
   if (!kept?.me?.username || kept.me.id !== login.user.id || !Array.isArray(kept.chats)) return;
+  await push.answerHeard();
+  if (calls.answering()) return;
   showingKept = true;
   chats.showKept(kept.chats, kept.me.id);
   show("chats");
@@ -502,7 +506,7 @@ async function boot() {
   });
 
   const started = Date.now();
-  showKeptStart();
+  await showKeptStart();
   const { data, error } = await sb.auth.getSession();
   // web 1.10.11: the login could not be renewed at start (no internet, the server did not answer) — this
   // phone is still logged in: go on with the saved login ("Can't connect", trying again), not the login page

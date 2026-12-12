@@ -187,6 +187,18 @@ export function endAppCallScreen(callId) {
   if (callId) callKit()?.endCall({ callId }).catch(() => {});
 }
 
+/**
+ * Web 1.10.13: resolves once an Answer that opened the app has been heard (calls.js shows its call screen
+ * then). The app keeps such an Answer until its listener (above) is there and answers questions in the
+ * order they come, so it arrives before the answer to this question. Seen on a phone (2026-12-13): the
+ * kept chat list showed for a moment before the call screen. Not the app: at once.
+ */
+export async function answerHeard() {
+  const kit = callKit();
+  if (!kit?.getActiveCalls) return;
+  await Promise.race([kit.getActiveCalls().catch(() => null), new Promise((resolve) => setTimeout(resolve, 400))]);
+}
+
 /** "granted" | "denied" | "prompt" | null (not the app): may the call screen fill the screen (Android 14+)? */
 export async function callScreenPermission() {
   if (!callKit()) return null;
@@ -226,17 +238,18 @@ if (isNativeApp()) {
     push.addListener("pushNotificationReceived", (notification = {}) => {
       if (notification.data?.type === "test") toast(notification.data.body || notification.body || "", 5000);
     });
-    // Answer / Decline on the app's own call screen (the app opens for both)
-    const callIdOf = (event) => event?.call?.extra?.call_id || event?.call?.callId;
-    callKit()?.addListener("callAccepted", (event) => {
-      const callId = callIdOf(event);
-      if (!callId) return;
-      // web 1.10.12 (FAST-START-PLAN.md C): the call screen at once, also while the app is still starting (calls.js)
-      document.dispatchEvent(new CustomEvent("fita:answered", { detail: { callId, name: event?.call?.callerName, video: Boolean(event?.call?.hasVideo) } }));
-      openFromNotification(`#/call/${callId}/answer`);
-    });
-    callKit()?.addListener("callDeclined", (event) => callIdOf(event) && openFromNotification(`#/call/${callIdOf(event)}/decline`));
   }, 0);
+  // Answer / Decline on the app's own call screen (the app opens for both). Web 1.10.13: heard as soon as
+  // the app starts (no longer a moment later) — see answerHeard().
+  const callIdOf = (event) => event?.call?.extra?.call_id || event?.call?.callId;
+  callKit()?.addListener("callAccepted", (event) => {
+    const callId = callIdOf(event);
+    if (!callId) return;
+    // web 1.10.12 (FAST-START-PLAN.md C): the call screen at once, also while the app is still starting (calls.js)
+    document.dispatchEvent(new CustomEvent("fita:answered", { detail: { callId, name: event?.call?.callerName, video: Boolean(event?.call?.hasVideo) } }));
+    openFromNotification(`#/call/${callId}/answer`);
+  });
+  callKit()?.addListener("callDeclined", (event) => callIdOf(event) && openFromNotification(`#/call/${callIdOf(event)}/decline`));
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && appPush()) appPermissionNow();   // (maybe changed in Android's settings)
   });
