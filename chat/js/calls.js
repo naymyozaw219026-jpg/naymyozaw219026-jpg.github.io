@@ -241,19 +241,25 @@ async function acceptIncoming(prepared = null) {
     endPreview(job);
     if (isPermissionError(error)) showMediaHelp();
     else toast(mediaErrorText(error), 8000);
+    await prepared?.answering;   // (an answer already on its way: the end goes after it)
     rpc("end_call", { p_call: call.id, reason: "failed" }).catch(() => {});
     return;
   }
   if (job.cancelled) {
     stopStream(stream);
+    await prepared?.answering;
     rpc("end_call", { p_call: call.id, reason: "decline" }).catch(() => {});
+    closeCallScreen();   // (hung up while the caller's name was still coming)
     return;
   }
   let answered = null;
   try {
-    answered = await rpc("answer_call", { p_call: call.id });
-    // someone was added while it rang for me: I am in the group call now too
-    if (answered?.is_group) answered = (await rpc("join_call", { p_call: call.id })) || answered;
+    if (!prepared?.answering) answered = await answerOnServer(call);
+    else {
+      const { value, error } = await prepared.answering;
+      if (error) throw error;
+      answered = value;
+    }
   } catch (error) {
     toast(errorText(error));
   }
@@ -274,8 +280,10 @@ async function acceptIncoming(prepared = null) {
   setStatus(t("connecting"));
   const a = active;
   waitForConnection(a);
-  await initSpeaker(a);
-  if (active !== a) return;
+  // Web 1.10.14: the speaker / earpiece choice opens the microphone again — about 2.5 s on a phone
+  // (2026-12-13: answer_call → reading the offer took 2.9 s). Not waited for: the connection is set up
+  // meanwhile, and the new microphone goes into it once it is open (applySpeaker → replaceAudio).
+  initSpeaker(a).catch(() => {});
   await setupPeer(a, ice);
   if (active !== a) return;
   subscribeSignals(a);
@@ -283,6 +291,14 @@ async function acceptIncoming(prepared = null) {
   // looking every 2 s in case a live update gets lost on the way.
   await fetchSignals(a);
   pollCall(a);
+}
+
+/** "Answered" to the server (and into the group call when someone was added while it rang). */
+async function answerOnServer(call) {
+  let answered = await rpc("answer_call", { p_call: call.id });
+  // someone was added while it rang for me: I am in the group call now too
+  if (answered?.is_group) answered = (await rpc("join_call", { p_call: call.id })) || answered;
+  return answered;
 }
 
 async function declineIncoming() {
@@ -310,6 +326,7 @@ export async function openFromLink(callId, action) {
     if (pre) releaseEarly(pre);
     return;
   }
+  if (action !== "decline") prefetchIce();   // web 1.10.14: the relay list comes while the call is read
   const { data: call } = await sb.from("calls").select("*").eq("id", callId).maybeSingle();
   if (pre && (pre.job.cancelled || call?.is_group || action !== "answer")) {
     releaseEarly(pre);   // (a group call that was not hung up: answered its own way below)
@@ -344,7 +361,10 @@ export async function openFromLink(callId, action) {
   }
   if (pre && !pre.job.cancelled) {
     hideIncoming();
-    return acceptIncoming({ call, other: await personFor(call.caller_id, call.conversation_id), job: pre.job, media: pre.media, kind: pre.kind });
+    // web 1.10.14: "answered" goes to the server at once — the caller's name and photo come meanwhile, and
+    // the camera has been opening since Answer (2026-12-13 on a phone: ~1.2 s went by before the answer)
+    const answering = answerOnServer(call).then((value) => ({ value }), (error) => ({ error }));
+    return acceptIncoming({ call, other: await personFor(call.caller_id, call.conversation_id), job: pre.job, media: pre.media, kind: pre.kind, answering });
   }
   hideIncoming();
   await showIncoming(call);

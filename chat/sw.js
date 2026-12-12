@@ -1,6 +1,6 @@
 // Service worker: opens the app from the files kept on the phone (fast, also without internet) and shows
 // notifications for new messages and calls when the app is closed.
-const VERSION = "1.10.13";   // = APP_VERSION in js/config.js (the install checks the website serves it)
+const VERSION = "1.10.14";   // = APP_VERSION in js/config.js (the install checks the website serves it)
 const CACHE = `fita-${VERSION}`;
 const SHELL = [
   "./",

@@ -250,6 +250,18 @@ if (isNativeApp()) {
     openFromNotification(`#/call/${callId}/answer`);
   });
   callKit()?.addListener("callDeclined", (event) => callIdOf(event) && openFromNotification(`#/call/${callIdOf(event)}/decline`));
+  // Web 1.10.14 — Android's Back button. The app's own handling (@capacitor/app 9) only goes back in the
+  // page and otherwise does nothing, so Back never left the app (both phones, 2026-12-13; since app 2.0).
+  // Now: back in the page while it can (a dialog, a chat, a call's guard — as before); a page opened
+  // straight (a notification) → the chat list; on the chat list the app goes to the background, like
+  // other apps (it stays started: the next open is quick).
+  const appBase = appPlugin("App");
+  appBase?.addListener("backButton", ({ canGoBack } = {}) => {
+    const [page = "chats"] = (location.hash || "#/chats").slice(2).split("/");
+    if (canGoBack) history.back();
+    else if (state.me && page !== "chats") location.replace("#/chats");
+    else appBase.minimizeApp().catch(() => appBase.exitApp().catch(() => {}));
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && appPush()) appPermissionNow();   // (maybe changed in Android's settings)
   });
