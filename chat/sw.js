@@ -1,6 +1,7 @@
-// Service worker: lets the app open without internet (shows the last version) and shows
+// Service worker: opens the app from the files kept on the phone (fast, also without internet) and shows
 // notifications for new messages and calls when the app is closed.
-const CACHE = "fita-1.10.11";
+const VERSION = "1.10.12";   // = APP_VERSION in js/config.js (the install checks the website serves it)
+const CACHE = `fita-${VERSION}`;
 const SHELL = [
   "./",
   "index.html",
@@ -13,12 +14,34 @@ const SHELL = [
   "icons/icon-192.png", "icons/icon-96.png", "icons/badge-96.png", "icons/favicon-32.png",
 ];
 
+// Web 1.10.12 (FAST-START-PLAN.md A): the app's own files (SHELL) come from the phone first — the app no
+// longer waits for the website to answer "not changed" about 30 files at every start (seconds on a slow
+// line in Myanmar). A new version gets its own cache, filled completely here before it takes over;
+// js/update.js reloads the app only after that.
+const SHELL_URLS = new Set(SHELL.map((path) => new URL(path, self.location.href).href));
+
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE)
-      .then((cache) => cache.addAll(SHELL))
-      .catch(() => {})   // a missing file must not block the new version
-      .then(() => self.skipWaiting()));
+  event.waitUntil((async () => {
+    // The website must already serve this version (right after an update GitHub Pages can still answer
+    // with old files for a moment): otherwise this version waits for the next check — never a cache
+    // with old and new files mixed. Offline: the same (the version kept on the phone goes on working).
+    const config = await fetch("js/config.js", { cache: "reload" }).then((response) => (response.ok ? response.text() : ""));
+    const served = config.match(/APP_VERSION:\s*"([^"]+)"/)?.[1];
+    if (served !== VERSION) throw new Error(`the website serves ${served || "nothing"}, not ${VERSION}`);
+    const cache = await caches.open(CACHE);
+    await Promise.all(SHELL.map(async (path) => {
+      // "reload": past the phone's web cache (GitHub Pages says "keep 10 minutes")
+      const response = await fetch(path, { cache: "reload" });
+      // (a file no longer on the website: not kept; a redirected answer can't open a page)
+      if (response.ok && !response.redirected) await cache.put(path, response);
+    }));
+    await self.skipWaiting();
+  })());
+});
+
+// js/update.js asks which version this service worker keeps on the phone
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "version") event.ports[0]?.postMessage(VERSION);
 });
 
 self.addEventListener("activate", (event) => {
@@ -28,39 +51,50 @@ self.addEventListener("activate", (event) => {
       .then(() => self.clients.claim()));
 });
 
-// Network first (always the newest version when online), cache when offline.
-// Only this site's own files; Supabase requests go straight to the network.
-// "no-cache" = always ask the website whether a file changed (a quick "not modified" answer
-// when it didn't); without it the phone's web cache could keep an old copy for 10 minutes
-// after an update. "no-store" requests (the app's own version check) are not kept at all.
+// Only this site's own files; Supabase requests go straight to the network. "no-store" requests (the
+// app's own version check, js/update.js) go straight to the website and are not kept.
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
-  const keep = request.cache !== "no-store";
-  event.respondWith((async () => {
-    try {
-      const fresh = request.mode === "navigate"
-        ? new Request(request.url, { cache: "no-cache", credentials: "same-origin", redirect: "manual" })
-        : new Request(request, { cache: keep ? "no-cache" : "no-store" });
-      const response = await fetch(fresh);
-      if (keep && response.ok && response.type === "basic" && !response.redirected) {
-        const copy = response.clone();
-        caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
-      }
-      return response;
-    } catch {
-      const cached = await caches.match(request, { ignoreSearch: true });
-      if (cached) return cached;
-      if (request.mode === "navigate") {
-        const shell = await caches.match("index.html");
-        if (shell) return shell;
-      }
-      return Response.error();
-    }
-  })());
+  if (url.origin !== self.location.origin || request.cache === "no-store") return;
+  url.search = "";
+  url.hash = "";
+  event.respondWith(SHELL_URLS.has(url.href) ? fromPhoneFirst(request) : fromWebsiteFirst(request));
 });
+
+/** The app's own files: this version's copy on the phone; the website only for one that isn't there. */
+async function fromPhoneFirst(request) {
+  const kept = await caches.open(CACHE).then((cache) => cache.match(request, { ignoreSearch: true })).catch(() => null);
+  return kept || fromWebsiteFirst(request);
+}
+
+/**
+ * Other files (and an app file missing on the phone): the website first, the phone's copy offline.
+ * "no-cache" = ask the website whether the file changed (a quick "not modified" answer when it didn't);
+ * without it the phone's web cache could keep an old copy for 10 minutes after an update.
+ */
+async function fromWebsiteFirst(request) {
+  try {
+    const fresh = request.mode === "navigate"
+      ? new Request(request.url, { cache: "no-cache", credentials: "same-origin", redirect: "manual" })
+      : new Request(request, { cache: "no-cache" });
+    const response = await fetch(fresh);
+    if (response.ok && response.type === "basic" && !response.redirected) {
+      const copy = response.clone();
+      caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
+    }
+    return response;
+  } catch {
+    const cached = await caches.match(request, { ignoreSearch: true });
+    if (cached) return cached;
+    if (request.mode === "navigate") {
+      const shell = await caches.match("index.html");
+      if (shell) return shell;
+    }
+    return Response.error();
+  }
+}
 
 // --- notifications ---
 

@@ -228,7 +228,13 @@ if (isNativeApp()) {
     });
     // Answer / Decline on the app's own call screen (the app opens for both)
     const callIdOf = (event) => event?.call?.extra?.call_id || event?.call?.callId;
-    callKit()?.addListener("callAccepted", (event) => callIdOf(event) && openFromNotification(`#/call/${callIdOf(event)}/answer`));
+    callKit()?.addListener("callAccepted", (event) => {
+      const callId = callIdOf(event);
+      if (!callId) return;
+      // web 1.10.12 (FAST-START-PLAN.md C): the call screen at once, also while the app is still starting (calls.js)
+      document.dispatchEvent(new CustomEvent("fita:answered", { detail: { callId, name: event?.call?.callerName, video: Boolean(event?.call?.hasVideo) } }));
+      openFromNotification(`#/call/${callId}/answer`);
+    });
     callKit()?.addListener("callDeclined", (event) => callIdOf(event) && openFromNotification(`#/call/${callIdOf(event)}/decline`));
   }, 0);
   document.addEventListener("visibilitychange", () => {

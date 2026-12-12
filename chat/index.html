@@ -690,7 +690,14 @@
         again.type = "button";
         again.className = "btn";
         again.textContent = my ? "ပြန်ကြိုးစားမယ်" : "Try again";
-        again.onclick = function () { location.reload(); };
+        again.onclick = function () {
+          // web 1.10.12: the app's files come from the phone first (sw.js) — when the app could not even
+          // start, the files kept on the phone go, so this start takes every file fresh from the website
+          if (started || !window.caches) return location.reload();
+          caches.keys().then(function (keys) {
+            return Promise.all(keys.map(function (key) { return caches.delete(key); }));
+          }).then(function () { location.reload(); }, function () { location.reload(); });
+        };
         var code = document.createElement("small");
         code.textContent = started ? "start-net" : "start-js";   // (tells support which one it was)
         box.appendChild(h);

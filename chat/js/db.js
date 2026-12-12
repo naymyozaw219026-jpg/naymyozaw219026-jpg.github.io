@@ -41,14 +41,25 @@ const READ_TIMEOUT = () => window.FITA_READ_TIMEOUT || 15000;
 function timedFetch(input, init = {}) {
   const url = typeof input === "string" ? input : input.url;
   const method = String(init.method || (typeof input === "string" ? "GET" : input.method) || "GET").toUpperCase();
-  if (method !== "GET" || !/\/rest\/v1\/|\/auth\/v1\/user/.test(url)) return fetch(input, init);
+  if (method !== "GET" || !/\/rest\/v1\/|\/auth\/v1\/user/.test(url)) return fetch(input, init).catch((error) => noAnswer(error, init));
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), READ_TIMEOUT());
   if (init.signal) {
     if (init.signal.aborted) stop.abort();
     else init.signal.addEventListener("abort", () => stop.abort(), { once: true });
   }
-  return fetch(input, { ...init, signal: stop.signal }).finally(() => clearTimeout(timer));
+  return fetch(input, { ...init, signal: stop.signal }).catch((error) => noAnswer(error, init)).finally(() => clearTimeout(timer));
+}
+
+// Web 1.10.12: a phone in Myanmar on supabase.co (its bridge did not answer — checkRoute) whose requests
+// get no answer there after all: back to the bridge if that answers now (once; checkRoute decides).
+let lookedAgain = false;
+function noAnswer(error, init) {
+  if (!lookedAgain && !useBridge && IN_MYANMAR && CONFIG.BRIDGE_URL && navigator.onLine && !init.signal?.aborted) {
+    lookedAgain = true;
+    checkRoute({ afterFailure: true });
+  }
+  throw error;
 }
 
 export const sb = isConfigured
@@ -77,6 +88,40 @@ export function savedLogin() {
   }
 }
 
+// Web 1.10.12 (FAST-START-PLAN.md B): my profile and my chat list, kept on this phone only (never sent
+// anywhere) — the next start shows them at once, before the server has answered (like Messenger).
+// Only the account logged in now: another account's goes when someone logs in, and all of it at log out.
+const START_KEY = "startCache:";
+
+/** Keep one part ("me", "chats") of what the chat list needs, for the logged-in account. */
+export function keepForStart(part, value) {
+  const id = state.session?.user?.id;
+  if (!id || state.me?.id !== id) return;
+  try {
+    const kept = JSON.parse(localStorage.getItem(START_KEY + id) || "{}");
+    kept[part] = value;
+    localStorage.setItem(START_KEY + id, JSON.stringify(kept));
+  } catch {
+    // the phone's storage is full / blocked: the next start just waits for the server
+  }
+}
+
+/** What is kept for this account ({ me, chats }), or null. */
+export function keptForStart(userId) {
+  try {
+    return userId ? JSON.parse(localStorage.getItem(START_KEY + userId) || "null") : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Forget what is kept — every account's, except keepId's. */
+export function forgetStart(keepId = null) {
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(START_KEY) && key !== START_KEY + keepId) localStorage.removeItem(key);
+  }
+}
+
 /** A saved Supabase file address (profile photos) as this phone can open it (through the bridge or not). */
 export function apiUrl(url) {
   return url && useBridge && url.startsWith(CONFIG.SUPABASE_URL) ? CONFIG.BRIDGE_URL + url.slice(CONFIG.SUPABASE_URL.length) : url;
@@ -101,12 +146,21 @@ async function reachable(base) {
   }
 }
 
+// web 1.10.12: told just before the page reloads on the other way (auth.js keeps what was typed in a form)
+let beforeSwitch = null;
+export const whenSwitching = (save) => (beforeSwitch = save);
+
 /** Use the other way from now on: the page reloads (at most once per way and session — never a loop). */
 function switchRoute(route) {
   localStorage.setItem("apiRoute", route);
   const key = `routeSwitched:${route}`;
   if (sessionStorage.getItem(key)) return false;
   sessionStorage.setItem(key, "1");
+  try {
+    beforeSwitch?.();
+  } catch {
+    // (nothing kept: the page reloads all the same)
+  }
   location.reload();
   return true;
 }
@@ -124,9 +178,13 @@ export async function checkRoute({ afterFailure = false } = {}) {
   if (!isConfigured || !CONFIG.BRIDGE_URL) return false;
   if (useBridge) {
     if (await reachable(CONFIG.BRIDGE_URL)) return false;
-    // a phone in Myanmar stays on the bridge even when it doesn't answer at once (a slow moment):
-    // supabase.co answering a quick check there means nothing — real requests still fail
-    if (IN_MYANMAR) return false;
+    // A phone in Myanmar asks the bridge a second time first: one slow moment is no reason to leave it
+    // (supabase.co answering a quick check there can mean nothing — real requests still fail, 2026-11-29).
+    // Web 1.10.12: but some providers block the bridge itself and let supabase.co through (ATOM,
+    // 2026-12-12: login stuck on "Please wait…", no Google button, worked only with a VPN). A bridge
+    // that doesn't answer twice gives way to supabase.co when that answers; should real requests then
+    // fail there, afterFailure brings the phone back to the bridge (once per session, never a loop).
+    if (IN_MYANMAR && await reachable(CONFIG.BRIDGE_URL)) return false;
     return (await reachable(CONFIG.SUPABASE_URL)) ? switchRoute("direct") : false;
   }
   if (!afterFailure && await reachable(CONFIG.SUPABASE_URL)) {

@@ -1,5 +1,5 @@
 // Log in, create account, Google sign-in, "forgot password", and picking a username (Google accounts).
-import { sb, state, rpc, loadMe, usernameToEmail, checkRoute, usingBridge, API_URL, googleAnswer } from "./db.js";
+import { sb, state, rpc, loadMe, usernameToEmail, checkRoute, usingBridge, API_URL, googleAnswer, whenSwitching } from "./db.js";
 import { CONFIG } from "./config.js";
 import { $, $$, el, errorText, initPasswordEyes, alertDialog, setBusy, toast, isNetworkError } from "./ui.js";
 import { t } from "./i18n.js";
@@ -23,6 +23,13 @@ export function initAuth() {
       const fixed = input.value.toLowerCase().replace(/\s+/g, "");
       if (fixed !== input.value) input.value = fixed;
     }));
+
+  // web 1.10.12: the app moves to the other way while a form is being filled in (a start that found its
+  // way blocked — db.js checkRoute): what was typed (not the password) comes back after the reload
+  whenSwitching(() => {
+    const form = $(".auth-screen:not([hidden]) form.auth-form");
+    if (form && [...form.querySelectorAll("input[name]")].some((input) => input.type !== "file" && input.value)) keepForm(form);
+  });
 
   $("#login-form").addEventListener("submit", login);
   $("#signup-form").addEventListener("submit", signup);
@@ -104,14 +111,32 @@ export function showUsernameScreen() {
  */
 async function tryOtherWay(form) {
   if (!navigator.onLine) return false;
+  keepForm(form);
+  const reloading = await checkRoute({ afterFailure: true });
+  if (!reloading) sessionStorage.removeItem("retryForm");
+  return reloading;
+}
+
+/** What was typed in a form (not passwords or files), for after the reload (restoreRetryForm). */
+function keepForm(form) {
   const values = {};
   for (const input of form.querySelectorAll("input[name]")) {
     if (input.type !== "password" && input.type !== "file" && input.value) values[input.name] = input.value;
   }
   sessionStorage.setItem("retryForm", JSON.stringify({ id: form.id, values }));
-  const reloading = await checkRoute({ afterFailure: true });
-  if (!reloading) sessionStorage.removeItem("retryForm");
-  return reloading;
+}
+
+/**
+ * Web 1.10.12: a login that gets no answer in time counts as "No internet" (a way blocked here can
+ * leave it waiting for ever instead of failing — ATOM, 2026-12-12: "Please wait…" with no end). The
+ * request itself goes on: should it still get through, the chats open as usual.
+ */
+function inTime(promise) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error("No answer in time"), { name: "AbortError" })), window.FITA_LOGIN_WAIT || 15000);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
 /** After the switch: fill the form in again and say why (once). */
@@ -149,7 +174,7 @@ async function login(event) {
   setBusy(button, true);
   try {
     if (byEmail) return await emailLogin(form, username, password, fail);
-    const { error } = await sb.auth.signInWithPassword({ email: usernameToEmail(username), password });
+    const { error } = await inTime(sb.auth.signInWithPassword({ email: usernameToEmail(username), password }));
     if (error) {
       const wrong = error.code === "invalid_credentials" || /invalid login/i.test(error.message);
       if (!wrong && isNetworkError(error) && await tryOtherWay(form)) return;
@@ -174,7 +199,7 @@ async function login(event) {
  * wrong password get the same answer. It goes the same way as everything else (the bridge in Myanmar).
  */
 async function emailLogin(form, email, password, fail, wrongText = t("errLoginEmail")) {
-  const { data, error } = await sb.functions.invoke("email-login", { body: { email, password } });
+  const { data, error } = await inTime(sb.functions.invoke("email-login", { body: { email, password } }));
   if (error) {
     let code = "";
     try {

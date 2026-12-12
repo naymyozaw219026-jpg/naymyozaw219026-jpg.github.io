@@ -2,9 +2,9 @@
 //
 // Pages are chosen by the address (#/chats, #/chat/<id>, #/settings/account, ...), so the
 // phone's Back button, reloading, and links from notifications all work.
-import { sb, state, isConfigured, loadMe, checkLogin, checkRoute, routeKnown, googleAnswer, savedLogin } from "./db.js";
+import { sb, state, isConfigured, loadMe, checkLogin, checkRoute, routeKnown, googleAnswer, savedLogin, keepForStart, keptForStart, forgetStart } from "./db.js";
 import { applyI18n, getLang, t } from "./i18n.js";
-import { $, $$, showScreen, toast, errorText, overlayOpen, alertDialog } from "./ui.js";
+import { $, $$, showScreen, toast, errorText, overlayOpen, alertDialog, hideSplash } from "./ui.js";
 import { CONFIG } from "./config.js";
 import * as auth from "./auth.js";
 import * as chats from "./chats.js";
@@ -40,6 +40,9 @@ let sessionRun = 0;      // each setSession() call: one that finishes after a ne
 let meFailed = false;
 let retryTimer = 0;
 let retryDelay = 0;
+// web 1.10.12 (FAST-START-PLAN.md B): the chat list kept on this phone shows while the app starts —
+// until the login is known, a tap only changes the address; the page comes once it is known
+let showingKept = false;
 
 function go(hash, { replace = false } = {}) {
   if (location.hash === hash) route();
@@ -60,6 +63,7 @@ function show(name) {
 }
 
 function route() {
+  if (showingKept) return;
   const [page = "chats", arg, arg2] = (location.hash || "#/chats").slice(2).split("/");
 
   if (!state.session) {
@@ -233,6 +237,8 @@ async function setSession(session) {
   clearTimeout(retryTimer);
   if (!session) {
     meLoading = false;
+    forgetStart();   // web 1.10.12: logged out — nothing of the account stays on this phone
+    calls.dropEarlyAnswer();
     route();
     return;
   }
@@ -252,14 +258,17 @@ async function setSession(session) {
     return;
   }
   retryDelay = 0;
-  // opened from a call notification: the call (and its own camera question) comes first
-  const fromCall = location.hash.startsWith("#/call/");
   accounts.remember();   // web 1.9.0: this account is in the list of accounts on this phone
+  // web 1.10.12: this account's profile for the next start (another account's goes)
+  forgetStart(userId);
+  keepForStart("me", state.me);
   const next = sessionStorage.getItem("afterLogin");
   if (next) {
     sessionStorage.removeItem("afterLogin");
     history.replaceState(null, "", next);   // (route() below shows it)
   }
+  // opened from a call notification: the call (and its own camera question) comes first
+  const fromCall = location.hash.startsWith("#/call/");
   startServices();
   route();
   showIntro();
@@ -333,11 +342,22 @@ function stopServices() {
   calls.stopCallService();
 }
 
-function hideSplash() {
-  const splash = $("#splash");
-  if (!splash) return;
-  splash.classList.add("hide");
-  setTimeout(() => splash.remove(), 400);
+/**
+ * Web 1.10.12 (FAST-START-PLAN.md B): logged in on this phone and opened on the chat list — the list kept
+ * from last time shows at once (no logo while the login and the newest list come). Not on the first start,
+ * not when opened on another page (a chat, a call, a link) or back from Google: as before.
+ */
+function showKeptStart() {
+  if (googleAnswer) return;
+  const [page = "chats"] = (location.hash || "#/chats").slice(2).split("/");
+  if (page !== "chats") return;
+  const login = savedLogin();
+  const kept = keptForStart(login?.user?.id);
+  if (!kept?.me?.username || kept.me.id !== login.user.id || !Array.isArray(kept.chats)) return;
+  showingKept = true;
+  chats.showKept(kept.chats, kept.me.id);
+  show("chats");
+  hideSplash();
 }
 
 /**
@@ -482,6 +502,7 @@ async function boot() {
   });
 
   const started = Date.now();
+  showKeptStart();
   const { data, error } = await sb.auth.getSession();
   // web 1.10.11: the login could not be renewed at start (no internet, the server did not answer) — this
   // phone is still logged in: go on with the saved login ("Can't connect", trying again), not the login page
@@ -489,6 +510,7 @@ async function boot() {
   tidyAuthRedirect();
   // back from Google on the Myanmar bridge (web 1.9.3): log in / link with its token first
   const google = googleAnswer ? await auth.finishGoogle(session) : null;
+  showingKept = false;   // (the kept list stays on the screen until setSession shows the newest)
   await setSession(google?.session || session);
   // (after a failed renewal supabase-js waits 60 s before it tries the same login again: one more go then)
   if (!data.session && session) setTimeout(retryAccount, 61000);
@@ -509,6 +531,7 @@ async function boot() {
 
 boot().catch((error) => {
   console.error(error);
+  showingKept = false;
   hideSplash();
   toast(errorText(error), 8000);
 });

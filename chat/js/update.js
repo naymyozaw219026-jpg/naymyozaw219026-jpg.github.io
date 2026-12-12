@@ -48,11 +48,62 @@ async function latestVersion() {
   }
 }
 
-function reloadIfFree() {
-  if (isBusy()) return;
+let preparing = false;
+async function reloadIfFree() {
+  if (isBusy() || preparing) return;
   // never loop: reload once per new version in this window, even if the old one comes back
   const key = `reloadedFor:${newer}`;
   if (sessionStorage.getItem(key)) return;
+  preparing = true;
+  const ready = await newVersionReady().catch(() => true);
+  preparing = false;
+  if (!ready || isBusy()) return;   // (its files are not all on the phone yet: at the next check)
   sessionStorage.setItem(key, "1");
   location.reload();
+}
+
+/**
+ * Web 1.10.12: the app opens from the files kept on the phone (sw.js) — a reload shows the new version
+ * only once its service worker has every new file on the phone and has taken over.
+ */
+async function newVersionReady() {
+  const reg = await navigator.serviceWorker?.getRegistration?.();
+  if (!reg?.active) return true;   // no service worker: a reload asks the website
+  const now = await workerVersion(reg.active);
+  // (null: a service worker before 1.10.12 — it asks the website first anyway)
+  if (now === null || now === newer) return true;
+  await reg.update().catch(() => {});
+  const next = reg.installing || reg.waiting;
+  if (next) await settled(next, 60000);
+  if (!reg.active) return false;
+  const after = await workerVersion(reg.active);
+  // (null: an older service worker took over — going back to a version before 1.10.12 — it asks the website first)
+  return after === null || after === newer;
+}
+
+/** The version a service worker keeps on the phone (null: it doesn't say). */
+function workerVersion(worker) {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => resolve(null), 3000);
+    channel.port1.onmessage = (event) => {
+      clearTimeout(timer);
+      resolve(typeof event.data === "string" ? event.data : null);
+    };
+    worker.postMessage({ type: "version" }, [channel.port2]);
+  });
+}
+
+/** Resolves when a new service worker has taken over or given up (or after ms). */
+function settled(worker, ms) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const check = () => {
+      if (worker.state !== "activated" && worker.state !== "redundant") return;
+      clearTimeout(timer);
+      resolve();
+    };
+    worker.addEventListener("statechange", check);
+    check();
+  });
 }

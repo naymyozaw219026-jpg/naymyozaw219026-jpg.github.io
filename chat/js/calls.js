@@ -3,7 +3,7 @@
 // or through the TURN relay when a direct connection is impossible.
 import { sb, state, rpc, API_URL, apiUrl, findPeople } from "./db.js";
 import { CONFIG } from "./config.js";
-import { $, el, icon, avatar, personOf, toast, errorText, formatDuration, setIcon, trackOverlay, untrackOverlay, retrackOverlay, confirmDialog, alertDialog, resetZoom } from "./ui.js";
+import { $, el, icon, avatar, personOf, toast, errorText, formatDuration, setIcon, trackOverlay, untrackOverlay, retrackOverlay, confirmDialog, alertDialog, resetZoom, hideSplash } from "./ui.js";
 import { measureViewport } from "./viewport.js";
 import { isPermissionError, mediaPermission, showMediaHelp, updateIncomingWarning } from "./permissions.js";
 import { t } from "./i18n.js";
@@ -35,6 +35,46 @@ let barConv = null;     // the group chat on screen, for its "a group call is go
 const names = new Map();   // user id -> { id, name, url } of people in group calls
 
 const STUN_ONLY = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] }];
+
+// ---------------------------------------------------------------------
+// Web 1.10.12 (FAST-START-PLAN.md C): Answer on the Android app's own call screen while the app was
+// closed — the app starts from nothing (seconds on a slow line). The call screen comes at once instead
+// of the logo, and the camera / microphone open meanwhile; openFromLink() takes over once logged in.
+// ---------------------------------------------------------------------
+let early = null;   // { callId, kind, job, media, timer }
+
+document.addEventListener("fita:answered", (event) => answeredInApp(event.detail || {}));
+
+function answeredInApp({ callId, name, video }) {
+  if (!callId || active || pending || incoming || early) return;
+  const kind = video ? "video" : "audio";
+  const job = (pending = { cancelled: false });
+  // (the media promise never throws: openFromLink() decides what an error means)
+  const media = openMedia(kind).then((stream) => ({ stream }), (error) => ({ error }));
+  early = { callId, kind, job, media, timer: setTimeout(() => dropEarlyAnswer(true), 45000) };
+  previewCallScreen({ id: null, name: name || "…", url: null }, kind, t("connecting"));
+  hideSplash();
+}
+
+/** The early call screen goes (logged out, nobody answered in time): its camera / microphone close. */
+export function dropEarlyAnswer(tell = false) {
+  const pre = takeEarly();
+  if (!pre) return;
+  releaseEarly(pre);
+  if (tell && !pre.job.cancelled) toast(t("callAlreadyEnded"));
+}
+
+function takeEarly() {
+  const pre = early;
+  early = null;
+  if (pre) clearTimeout(pre.timer);
+  return pre;
+}
+
+function releaseEarly(pre) {
+  pre.media.then(({ stream }) => stream && stopStream(stream));
+  if (pending === pre.job) endPreview(pre.job);
+}
 
 export function initCalls() {
   $("#btn-call-end").addEventListener("click", () => hangUp());
@@ -146,7 +186,7 @@ async function personFor(userId, conversationId) {
 
 async function showIncoming(call, part = null) {
   if (call.is_group) return showIncomingGroup(call, part);
-  if (incoming || pending) return;
+  if (incoming || pending || early?.callId === call.id) return;   // (answered on the app's own screen)
   incoming = { call, other: { id: call.caller_id, name: "…", url: null }, timeout: null };
   prefetchIce();   // ready by the time "Accept" is tapped
   const other = await personFor(call.caller_id, call.conversation_id);
@@ -179,19 +219,20 @@ function hideIncoming() {
   syncBackGuard();
 }
 
-async function acceptIncoming() {
-  if (!incoming) return;
-  const { call, other } = incoming;
-  if (incoming.group) return joinGroupCall(call, other);
+/** prepared (web 1.10.12): answered on the app's own call screen — its call screen and camera are on already. */
+async function acceptIncoming(prepared = null) {
+  if (!incoming && !prepared) return;
+  const { call, other } = prepared || incoming;
+  if (!prepared && incoming.group) return joinGroupCall(call, other);
   // The call screen comes at once: opening the camera and answering can take a few seconds on a
   // slow line (Myanmar), and a screen that seems to do nothing looks like "I can't answer".
-  const job = (pending = { cancelled: false });
-  hideIncoming();
-  previewCallScreen(other, call.kind, t("connecting"));
+  const job = prepared ? prepared.job : (pending = { cancelled: false });
+  if (!prepared) hideIncoming();
+  previewCallScreen(other, call.kind, t("connecting"));   // (prepared: now with the caller's own name and photo)
   const ice = iceServers();   // meanwhile
   let stream;
   try {
-    stream = await openMedia(call.kind);
+    stream = prepared ? await preparedMedia(prepared, call.kind) : await openMedia(call.kind);
   } catch (error) {
     // not "declined": I wanted to answer — the caller sees "could not connect", I see why
     endPreview(job);
@@ -250,10 +291,32 @@ async function declineIncoming() {
   else rpc("end_call", { p_call: id }).catch((error) => toast(errorText(error)));
 }
 
+/** The camera / microphone opened early (the app's own call screen); the other kind of call: again. */
+async function preparedMedia(prepared, kind) {
+  const { stream, error } = await prepared.media;
+  if (error) throw error;
+  if (prepared.kind === kind) return stream;
+  stopStream(stream);
+  return openMedia(kind);
+}
+
 /** From a notification: #/call/<id>[/answer|/decline] */
 export async function openFromLink(callId, action) {
-  if (!state.me || active) return;
+  const pre = early?.callId === callId ? takeEarly() : null;   // web 1.10.12: answered on the app's own screen
+  if (!state.me || active) {
+    if (pre) releaseEarly(pre);
+    return;
+  }
   const { data: call } = await sb.from("calls").select("*").eq("id", callId).maybeSingle();
+  if (pre && (pre.job.cancelled || call?.is_group || action !== "answer")) {
+    releaseEarly(pre);   // (a group call that was not hung up: answered its own way below)
+    if (pre.job.cancelled) {
+      // hung up on the early call screen before the call was there: it ends (a group call: I don't join)
+      if (call?.is_group) rpc("decline_call", { p_call: callId }).catch(() => {});
+      else if (call) rpc("end_call", { p_call: callId }).catch(() => {});
+      return;
+    }
+  }
   if (call?.is_group) {
     if (!isLive(call)) return toast(t("callAlreadyEnded"));
     if (action === "decline") return rpc("decline_call", { p_call: callId }).catch(() => {});
@@ -268,12 +331,17 @@ export async function openFromLink(callId, action) {
   }
   const fresh = call && call.status === "ringing" && Date.now() - Date.parse(call.created_at) < 65000;
   if (!call || call.callee_id !== state.me.id || !fresh) {
+    if (pre && !pre.job.cancelled) releaseEarly(pre);
     toast(t("callAlreadyEnded"));
     return;
   }
   if (action === "decline") {
     rpc("end_call", { p_call: callId }).catch(() => {});
     return;
+  }
+  if (pre && !pre.job.cancelled) {
+    hideIncoming();
+    return acceptIncoming({ call, other: await personFor(call.caller_id, call.conversation_id), job: pre.job, media: pre.media, kind: pre.kind });
   }
   hideIncoming();
   await showIncoming(call);
@@ -1108,6 +1176,9 @@ function cancelPending() {
   if (!job) return;
   job.cancelled = true;
   pending = null;
+  // web 1.10.12: hung up on the early call screen — its microphone / camera close at once (the call
+  // itself ends once logged in: openFromLink)
+  if (early?.job === job) early.media.then(({ stream }) => stream && stopStream(stream));
   stopRinging();
   closeCallScreen();
 }

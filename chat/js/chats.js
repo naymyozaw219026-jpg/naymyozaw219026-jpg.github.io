@@ -1,5 +1,5 @@
 // The "Chats" tab: every conversation, newest first, with search, online dots and unread counts.
-import { sb, state, rpc } from "./db.js";
+import { sb, state, rpc, keepForStart } from "./db.js";
 import { $, el, icon, avatar, personOf, formatListTime, errorText, debounce, toast, openSheet, confirmDialog } from "./ui.js";
 import { t } from "./i18n.js";
 import { isOnline, onPresence } from "./presence.js";
@@ -10,6 +10,7 @@ import { isGroup, groupAvatar, systemPreview, toggleMute, leave as leaveGroup } 
 /** The last result of my_conversations(), newest first. */
 let conversations = [];
 let loaded = false;
+let keptMeId = null;   // web 1.10.12: the list kept on this phone shows while the app starts (state.me comes later)
 const listeners = new Set();
 
 export function getConversations() {
@@ -87,6 +88,7 @@ export function initChats() {
   }, true);
 
   function rowMenu(id) {
+    if (!state.me) return;   // (still starting: the kept list only)
     const c = getConversation(id);
     if (!c || !$("#sheet").hidden) return;
     pressed = true;
@@ -142,6 +144,15 @@ export async function loadChats() {
   loaded = true;
   render();
   listeners.forEach((fn) => fn(conversations));
+  keepForStart("chats", conversations);   // web 1.10.12: shown at once at the next start (FAST-START-PLAN.md B)
+}
+
+/** Web 1.10.12: the list kept on this phone from last time, shown while the app starts. */
+export function showKept(list, meId) {
+  conversations = list;
+  keptMeId = meId;
+  loaded = true;
+  render();
 }
 
 /** Reload soon; many quick calls (several new messages) cause one reload. */
@@ -185,7 +196,7 @@ function row(c) {
 function preview(c) {
   if (isGroup(c) && c.last_message_kind === "system") return [systemPreview(c)];
   if (!c.last_message_kind) return [isGroup(c) ? t("membersCount", { n: c.member_count || 0 }) : `@${c.other_username}`];
-  const mine = c.last_sender_id === state.me.id;
+  const mine = c.last_sender_id === (state.me?.id ?? keptMeId);
   // in a group: who wrote it ("Mom: …")
   const prefix = mine ? `${t("you")}: ` : isGroup(c) && c.last_sender_name ? `${c.last_sender_name.split(" ")[0]}: ` : "";
   switch (c.last_message_kind) {

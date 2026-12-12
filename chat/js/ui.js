@@ -189,6 +189,14 @@ window.addEventListener("popstate", () => {
   while (overlayStack.length && overlayStack[overlayStack.length - 1].at > historyPosition()) overlayStack.pop().close(true);
 });
 
+/** The start screen (logo) fades out: the app is there (or a call answered on the app's own screen). */
+export function hideSplash() {
+  const splash = $("#splash");
+  if (!splash || splash.classList.contains("hide")) return;
+  splash.classList.add("hide");
+  setTimeout(() => splash.remove(), 400);
+}
+
 /**
  * Back to normal size if the page got zoomed anyway: a zoomed page pushed the call buttons off the
  * screen (test call 2026-11-29). Android never zooms the page (maximum-scale=1 in index.html), but
