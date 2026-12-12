@@ -65,7 +65,9 @@ export function toast(message, ms = 3200) {
 export function isNetworkError(error) {
   if (!error) return false;
   const message = error.message || error.error_description || String(error);
-  return error.name === "TypeError" || /failed to fetch|networkerror|network request|load failed|fetch failed/i.test(message);
+  // (web 1.10.11: AbortError = a read that got no answer in time — js/db.js timedFetch)
+  return error.name === "TypeError" || error.name === "AbortError" ||
+    /failed to fetch|networkerror|network request|load failed|fetch failed|aborterror|aborted/i.test(message);
 }
 
 export function errorText(error) {

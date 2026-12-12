@@ -646,6 +646,61 @@
   <input type="file" id="file-avatar" accept="image/*" hidden>
   <input type="file" id="file-group-photo" accept="image/*" hidden>
 
+  <!-- Web 1.10.11: starting takes too long (seen 2026-12-11: a phone stuck on the start screen) — say why
+       and offer "Try again". Old-style JavaScript on purpose: it must run even where the app itself can't
+       (an Android System WebView / browser too old for js/app.js). The app sets window.__fitaStarted. -->
+  <script>
+    (function () {
+      setTimeout(function () {
+        var splash = document.getElementById("splash");
+        if (!splash || splash.querySelector(".splash-help")) return;
+        var lang = localStorage.getItem("lang");
+        if (!lang) {
+          lang = "en";
+          for (var i = 0; i < localStorage.length; i++) {
+            var key = localStorage.key(i) || "";
+            if (key.indexOf("sb-") === 0 && key.slice(-11) === "-auth-token") lang = "my";
+          }
+        }
+        var my = lang === "my";
+        var app = /FitaAndroid\//.test(navigator.userAgent);
+        var started = window.__fitaStarted === true;
+        var title, text;
+        if (started) {
+          title = my ? "ချိတ်ဆက်တာ ကြာနေပါတယ်" : "Connecting is taking long";
+          text = my ? "Internet ကို စစ်ကြည့်ပါ (Wi-Fi / mobile data ပြောင်းကြည့်ပါ)။ App က ဆက်ကြိုးစားနေပါတယ်။"
+            : "Check your internet (try Wi-Fi or mobile data). The app keeps trying.";
+        } else if (app) {
+          title = my ? "Fita chat ကို ဖွင့်လို့ မရပါ" : "Fita chat can't start";
+          text = my ? "Play Store မှာ “Android System WebView” နဲ့ “Chrome” ကို Update လုပ်ပြီး app ကို ပြန်ဖွင့်ပါ။"
+            : "Update “Android System WebView” and “Chrome” in the Play Store, then open the app again.";
+        } else {
+          title = my ? "Fita chat ကို ဖွင့်လို့ မရပါ" : "Fita chat can't start";
+          text = my ? "Browser (ဥပမာ Chrome) ကို Update လုပ်ပြီး ဒီစာမျက်နှာကို ပြန်ဖွင့်ပါ။"
+            : "Update your browser (for example Chrome), then open this page again.";
+        }
+        var box = document.createElement("div");
+        box.className = "splash-help";
+        box.setAttribute("role", "alert");
+        var h = document.createElement("strong");
+        h.textContent = title;
+        var p = document.createElement("span");
+        p.textContent = text;
+        var again = document.createElement("button");
+        again.type = "button";
+        again.className = "btn";
+        again.textContent = my ? "ပြန်ကြိုးစားမယ်" : "Try again";
+        again.onclick = function () { location.reload(); };
+        var code = document.createElement("small");
+        code.textContent = started ? "start-net" : "start-js";   // (tells support which one it was)
+        box.appendChild(h);
+        box.appendChild(p);
+        box.appendChild(again);
+        box.appendChild(code);
+        splash.appendChild(box);
+      }, window.FITA_START_WAIT || 15000);
+    })();
+  </script>
   <script src="vendor/supabase.js"></script>
   <script type="module" src="js/app.js"></script>
 </body>

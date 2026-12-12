@@ -100,7 +100,7 @@ function groups() {
     g.items.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
     g.mine = g.userId === state.me?.id;
     g.unseen = !g.mine && g.items.some((s) => !s.seen);
-    g.latest = Date.parse(g.items.at(-1).created_at);
+    g.latest = Date.parse(g.items[g.items.length - 1].created_at);   // (no Array at(): older Android WebViews)
     g.online = !g.mine && isOnline(g.userId);
   });
   return list.sort((a, b) => (b.mine - a.mine) || (b.unseen - a.unseen) || (b.latest - a.latest));
@@ -153,7 +153,7 @@ function renderRow() {
 
 /** What a person's circle shows: their newest story's picture, or (text) their profile picture + a bubble. */
 function storyFace(g) {
-  const s = g.items.at(-1);
+  const s = g.items[g.items.length - 1];
   const face = avatar({ id: g.userId, name: g.name, url: g.url }, "story", g.online);
   if (s.kind === "text") return { face, bubble: el("span", { class: "story-bubble" }, s.caption || "") };
   const path = s.poster_path || (s.kind === "image" ? s.media_path : null);

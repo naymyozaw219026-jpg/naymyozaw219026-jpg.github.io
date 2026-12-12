@@ -2,7 +2,7 @@
 //
 // Pages are chosen by the address (#/chats, #/chat/<id>, #/settings/account, ...), so the
 // phone's Back button, reloading, and links from notifications all work.
-import { sb, state, isConfigured, loadMe, checkLogin, checkRoute, routeKnown, googleAnswer } from "./db.js";
+import { sb, state, isConfigured, loadMe, checkLogin, checkRoute, routeKnown, googleAnswer, savedLogin } from "./db.js";
 import { applyI18n, getLang, t } from "./i18n.js";
 import { $, $$, showScreen, toast, errorText, overlayOpen, alertDialog } from "./ui.js";
 import { CONFIG } from "./config.js";
@@ -378,6 +378,8 @@ function appIsBusy() {
 }
 
 async function boot() {
+  // web 1.10.11: the app's code runs (index.html's start check tells "can't run here" from "slow line")
+  window.__fitaStarted = true;
   initViewport();
   applyI18n();
   const textSize = localStorage.getItem("textSize");
@@ -480,11 +482,16 @@ async function boot() {
   });
 
   const started = Date.now();
-  const { data } = await sb.auth.getSession();
+  const { data, error } = await sb.auth.getSession();
+  // web 1.10.11: the login could not be renewed at start (no internet, the server did not answer) — this
+  // phone is still logged in: go on with the saved login ("Can't connect", trying again), not the login page
+  const session = data.session || (error ? savedLogin() : null);
   tidyAuthRedirect();
   // back from Google on the Myanmar bridge (web 1.9.3): log in / link with its token first
-  const google = googleAnswer ? await auth.finishGoogle(data.session) : null;
-  await setSession(google?.session || data.session);
+  const google = googleAnswer ? await auth.finishGoogle(session) : null;
+  await setSession(google?.session || session);
+  // (after a failed renewal supabase-js waits 60 s before it tries the same login again: one more go then)
+  if (!data.session && session) setTimeout(retryAccount, 61000);
   setTimeout(hideSplash, Math.max(0, 600 - (Date.now() - started)));
   // back from Google after "Link Google" (Settings › Linked accounts, web 1.9.3)
   if (sessionStorage.getItem("linkingGoogle") === "1" || google?.mode === "link") {

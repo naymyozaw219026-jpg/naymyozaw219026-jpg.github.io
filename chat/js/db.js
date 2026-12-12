@@ -33,6 +33,24 @@ export const googleAnswer = (() => {
   return { state: params.get("state"), token: params.get("id_token"), error: params.get("error") };
 })();
 
+// Web 1.10.11: a read that gets no answer (a blocked or very slow line) gives up after 15 seconds, so the
+// app shows "Can't connect" and tries again instead of waiting for ever (seen 2026-12-11: a phone stuck
+// on the start screen). Only reads (GET): a message sent or a login renewed that already reached the
+// server must never be sent a second time.
+const READ_TIMEOUT = () => window.FITA_READ_TIMEOUT || 15000;
+function timedFetch(input, init = {}) {
+  const url = typeof input === "string" ? input : input.url;
+  const method = String(init.method || (typeof input === "string" ? "GET" : input.method) || "GET").toUpperCase();
+  if (method !== "GET" || !/\/rest\/v1\/|\/auth\/v1\/user/.test(url)) return fetch(input, init);
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), READ_TIMEOUT());
+  if (init.signal) {
+    if (init.signal.aborted) stop.abort();
+    else init.signal.addEventListener("abort", () => stop.abort(), { once: true });
+  }
+  return fetch(input, { ...init, signal: stop.signal }).finally(() => clearTimeout(timer));
+}
+
 export const sb = isConfigured
   ? window.supabase.createClient(API_URL, CONFIG.SUPABASE_KEY, {
       auth: {
@@ -42,8 +60,22 @@ export const sb = isConfigured
         flowType: "pkce",           // returns ?code=... (the #... part of the address is our page router)
         storageKey: SESSION_KEY,
       },
+      global: { fetch: timedFetch },
     })
   : null;
+
+/**
+ * Web 1.10.11: the login kept on this phone, as saved — for a start where it could not be renewed (no
+ * internet, the server did not answer). A login the server refused is already gone from the phone.
+ */
+export function savedLogin() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+    return saved?.access_token && saved?.refresh_token && saved?.user?.id ? saved : null;
+  } catch {
+    return null;
+  }
+}
 
 /** A saved Supabase file address (profile photos) as this phone can open it (through the bridge or not). */
 export function apiUrl(url) {
