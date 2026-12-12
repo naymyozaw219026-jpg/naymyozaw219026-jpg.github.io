@@ -145,6 +145,11 @@ html.fit-height #app { height: var(--app-h); }
   transition: opacity 0.35s ease;
 }
 .splash.hide { opacity: 0; pointer-events: none; }
+/* web 1.10.15: the logo and dots come only when starting takes a moment. A quick start (the kept chat
+   list, Answer on the app's own call screen) goes from the blue straight to the page — the logo no
+   longer flashes by for a moment (seen on a phone, 2026-12-13: 0.3 s before the call screen). */
+.splash > :not(.splash-help) { animation: splash-late 0.25s ease 0.8s both; }
+@keyframes splash-late { from { opacity: 0; } }
 /* web 1.10.11: starting takes too long (index.html) — why, and "Try again" */
 .splash-help {
   display: flex; flex-direction: column; align-items: center; gap: 8px;
