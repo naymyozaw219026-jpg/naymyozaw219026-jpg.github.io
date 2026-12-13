@@ -807,7 +807,7 @@ function aboutPage(box) {
       el("a", { class: "btn", href: CONFIG.TERMS_URL, target: "_blank", rel: "noopener", style: { marginTop: "12px" } }, icon("flag"), t("termsOfUse"))),
     card("",
       el("button", { class: "btn", type: "button", onclick: checkForUpdate }, icon("download"), t("checkUpdates")),
-      el("button", { class: "btn", type: "button", onclick: () => shareText(location.origin + location.pathname, t("linkCopied")) }, icon("share"), t("shareApp"))),
+      el("button", { class: "btn", type: "button", onclick: () => shareText(CONFIG.PLAY_URL, t("linkCopied")) }, icon("share"), t("shareApp"))),
   );
 }
 
