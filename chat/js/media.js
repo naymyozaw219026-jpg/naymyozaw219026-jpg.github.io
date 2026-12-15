@@ -5,6 +5,7 @@ import { CONFIG } from "./config.js";
 import { $, el, icon, formatDuration, trackOverlay, untrackOverlay, toast, errorText } from "./ui.js";
 import { t } from "./i18n.js";
 import { appPlugin } from "./push.js";
+import { dataSaverOn } from "./datasaver.js";
 
 // ---------------------------------------------------------------------
 // Preparing files
@@ -100,14 +101,15 @@ function asItIs(file) {
   throw new Error(t("errImage"));
 }
 
-/** Resizes a photo to at most maxSide pixels and saves it as JPEG. -> { blob, width, height, mime } */
-export async function compressImage(file, maxSide = CONFIG.IMAGE_MAX_SIDE, quality = 0.82) {
+/** Resizes a photo to at most maxSide pixels and saves it as JPEG. -> { blob, width, height, mime }
+ *  keepGif false: a GIF becomes a still JPEG too (a preview). */
+export async function compressImage(file, maxSide = CONFIG.IMAGE_MAX_SIDE, quality = 0.82, keepGif = true) {
   if (!file?.size) throw new Error(t("errImageEmpty"));   // (a Google Photos picture not on the phone yet)
   const image = (await loadImage(file, maxSide)) || (await openHeic(file));
   if (!image) return asItIs(file);
   try {
     // Small GIFs keep their animation.
-    if (file.type === "image/gif" && file.size < 4 * 1024 * 1024) {
+    if (keepGif && file.type === "image/gif" && file.size < 4 * 1024 * 1024) {
       return { blob: file, width: image.width, height: image.height, mime: "image/gif" };
     }
     const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
@@ -246,8 +248,22 @@ export async function uploadGroupPhoto(file) {
 }
 
 export async function removeMediaFiles(paths) {
-  const list = paths.filter(Boolean);
-  if (list.length) await sb.storage.from("media").remove(list);
+  const list = [...new Set(paths.filter(Boolean))];
+  // (at most 500 a request: an account with many photos and previews)
+  for (let i = 0; i < list.length; i += 500) await sb.storage.from("media").remove(list.slice(i, i + 500));
+}
+
+// Web 1.10.17 (LOW-DATA-PLAN.md B): every photo sent gets a small preview next to it (meta.thumb = its size
+// in bytes), named after the photo: <chat>/<id>.jpg -> <chat>/<id>-thumb.jpg. Named after the photo, the
+// preview goes wherever the photo goes (deleted with it, and after MEDIA_KEEP_DAYS by the nightly clean-up,
+// which removes every old file) — no database change was needed.
+export const PREVIEW_SIDE = 480;
+export function thumbOf(path) {
+  return path ? `${path.replace(/\.[a-z0-9]+$/i, "")}-thumb.jpg` : null;
+}
+/** A photo file's preview (only photos have one; a path that is no photo: null). */
+export function photoThumbOf(path) {
+  return /\.(jpe?g|png|webp|gif)$/i.test(path || "") ? thumbOf(path) : null;
 }
 
 // ---------------------------------------------------------------------
@@ -333,13 +349,18 @@ export function mediaContent(message, onOpen) {
     return box;
   }
 
-  const path = isVideo ? meta.poster_path : message.media_path;
+  // data saver (web 1.10.17): the photo's small preview (~25 KB) — tapping opens the full photo
+  const preview = !isVideo && meta.thumb && dataSaverOn() ? thumbOf(message.media_path) : null;
+  const path = isVideo ? meta.poster_path : preview || message.media_path;
   const show = () => {
     if (!path) {
       img.hidden = true;
       return;
     }
-    signedUrl(path).then((url) => (img.src = url)).catch(() => (img.hidden = true));
+    signedUrl(path).then((url) => (img.src = url))
+      // (no preview after all: the photo itself)
+      .catch((error) => (preview ? signedUrl(message.media_path).then((url) => (img.src = url)) : Promise.reject(error)))
+      .catch(() => (img.hidden = true));
   };
 
   if (isVideo || autoDownloadAllowed()) {
@@ -347,7 +368,8 @@ export function mediaContent(message, onOpen) {
     box.addEventListener("click", () => onOpen());
   } else {
     // Data saving: show the photo only after a tap.
-    const cover = el("span", { class: "tap-load" }, icon("download"), meta.size ? `${t("tapToLoad")} · ${Math.round(meta.size / 1024)} KB` : t("tapToLoad"));
+    const bytes = preview ? meta.thumb : meta.size;
+    const cover = el("span", { class: "tap-load" }, icon("download"), bytes > 0 ? `${t("tapToLoad")} · ${Math.max(1, Math.round(bytes / 1024))} KB` : t("tapToLoad"));
     box.append(cover);
     box.addEventListener("click", () => {
       if (cover.isConnected) {
@@ -579,6 +601,6 @@ export async function cleanupExpiredMedia() {
   localStorage.setItem("mediaCleanupAt", String(Date.now()));
   const { data, error } = await sb.rpc("my_expired_media", { days: CONFIG.MEDIA_KEEP_DAYS });
   if (error || !data?.length) return;
-  await removeMediaFiles(data.flatMap((row) => [row.media_path, row.poster_path]));
+  await removeMediaFiles(data.flatMap((row) => [row.media_path, row.poster_path, photoThumbOf(row.media_path)]));
   await sb.rpc("mark_media_expired", { ids: data.map((row) => row.id) });
 }

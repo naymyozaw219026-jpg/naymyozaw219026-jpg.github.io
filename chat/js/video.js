@@ -7,6 +7,7 @@
 // sends the original instead.
 // =====================================================================
 import { CONFIG } from "./config.js";
+import { dataSaverOn } from "./datasaver.js";
 
 const MB = 1024 * 1024;
 const TYPES = [
@@ -38,14 +39,23 @@ export function targetSize(width, height, shortSide = CONFIG.VIDEO_SHORT_SIDE) {
   return { width: even(width), height: even(height) };
 }
 
+/** How small a video is made: 720p at 1 Mbit/s (~8 MB a minute); with data saver on (web 1.10.17,
+ *  LOW-DATA-PLAN.md B) 480p at 0.5 Mbit/s (~4 MB a minute). */
+export function videoTarget() {
+  return dataSaverOn()
+    ? { shortSide: 480, bitrate: 500000, audioBitrate: 64000, overMb: 4, sharpOverMb: 2 }
+    : { shortSide: CONFIG.VIDEO_SHORT_SIDE, bitrate: CONFIG.VIDEO_BITRATE, audioBitrate: 96000, overMb: CONFIG.VIDEO_COMPRESS_OVER_MB, sharpOverMb: 5 };
+}
+
 /** Is it worth it? Big files, or sharper than 720p (not tiny clips, not ones already small enough). */
 export function shouldCompress(file, info) {
   if (!compressSupported() || !info?.width || !info?.height || !info?.duration) return false;
   if (info.duration > CONFIG.VIDEO_MAX_MINUTES * 60) return false;
-  const big = file.size > CONFIG.VIDEO_COMPRESS_OVER_MB * MB;
-  const sharp = Math.min(info.width, info.height) > CONFIG.VIDEO_SHORT_SIDE && file.size > 5 * MB;
+  const goal = videoTarget();
+  const big = file.size > goal.overMb * MB;
+  const sharp = Math.min(info.width, info.height) > goal.shortSide && file.size > goal.sharpOverMb * MB;
   const bitsPerSecond = (file.size * 8) / info.duration;
-  if (!sharp && bitsPerSecond < CONFIG.VIDEO_BITRATE * 1.3) return false;   // already about as small
+  if (!sharp && bitsPerSecond < goal.bitrate * 1.3) return false;   // already about as small
   return big || sharp;
 }
 
@@ -74,7 +84,8 @@ export async function hasSound(blob, maxMb = 30) {
 export function compressVideo(file, info, { onProgress, signal } = {}) {
   return new Promise((resolve, reject) => {
     const mimeType = pickType();
-    const { width, height } = targetSize(info.width, info.height);
+    const goal = videoTarget();
+    const { width, height } = targetSize(info.width, info.height, goal.shortSide);
     const url = URL.createObjectURL(file);
     const video = document.createElement("video");
     video.playsInline = true;
@@ -100,8 +111,8 @@ export function compressVideo(file, info, { onProgress, signal } = {}) {
     const stream = new MediaStream([...canvasStream.getVideoTracks(), ...out.stream.getAudioTracks()]);
     const recorder = new MediaRecorder(stream, {
       mimeType,
-      videoBitsPerSecond: CONFIG.VIDEO_BITRATE,
-      audioBitsPerSecond: 96000,
+      videoBitsPerSecond: goal.bitrate,
+      audioBitsPerSecond: goal.audioBitrate,
     });
     const chunks = [];
     recorder.ondataavailable = (event) => {

@@ -8,7 +8,8 @@ import {
 import { t } from "./i18n.js";
 import { getConversation, getConversations, loadChats, refreshChats, deleteChat } from "./chats.js";
 import { isOnline, onPresence } from "./presence.js";
-import { compressImage, isPhoto, videoInfo, uploadFile, mediaContent, openViewer, saveMedia, removeMediaFiles, signedUrl } from "./media.js";
+import { compressImage, isPhoto, videoInfo, uploadFile, mediaContent, openViewer, saveMedia, removeMediaFiles, signedUrl, thumbOf, photoThumbOf, PREVIEW_SIDE } from "./media.js";
+import { dataSaverOn } from "./datasaver.js";
 import { compressSupported, shouldCompress, compressVideo, hasSound, extensionFor } from "./video.js";
 import { openReport } from "./report.js";
 import { storyReplyQuote } from "./stories.js";
@@ -587,13 +588,27 @@ async function sendOneFile(file, kind) {
     let path;
     let meta;
     if (kind === "image") {
-      const maxSide = localStorage.getItem("photoQuality") === "high" ? 2560 : CONFIG.IMAGE_MAX_SIDE;
-      const photo = await compressImage(file, maxSide, localStorage.getItem("photoQuality") === "high" ? 0.9 : 0.82);
+      // data saver (web 1.10.17): a smaller photo (1280 px) — it also wins over "High" quality
+      const saver = dataSaverOn();
+      const high = localStorage.getItem("photoQuality") === "high" && !saver;
+      const maxSide = high ? 2560 : saver ? 1280 : CONFIG.IMAGE_MAX_SIDE;
+      const photo = await compressImage(file, maxSide, high ? 0.9 : saver ? 0.75 : 0.82);
       // (a photo sent as it is keeps its own kind — web 1.10.6)
       path = `${conversationId}/${id}.${{ "image/gif": "gif", "image/png": "png", "image/webp": "webp" }[photo.mime] || "jpg"}`;
       meta = { width: photo.width, height: photo.height, size: photo.blob.size, mime: photo.mime };
+      // web 1.10.17 (LOW-DATA-PLAN.md B): a small preview next to it, for phones with data saver on
+      const preview = await compressImage(photo.blob, PREVIEW_SIDE, 0.7, false).catch(() => null);
       setMeta(id, meta);
       await uploadFile("media", path, photo.blob, photo.mime, { onProgress, signal: controller.signal });
+      if (preview?.blob?.size && preview.blob.size < photo.blob.size) {
+        try {
+          await uploadFile("media", thumbOf(path), preview.blob, "image/jpeg", { signal: controller.signal });
+          meta.thumb = preview.blob.size;
+        } catch (error) {
+          if (error?.name === "AbortError") throw error;
+          console.warn("photo preview not sent (the photo still is)", error);
+        }
+      }
     } else {
       const info = await videoInfo(file);
       const localUrl = info.poster ? URL.createObjectURL(info.poster) : null;
@@ -644,7 +659,7 @@ async function sendOneFile(file, kind) {
       .select()
       .single();
     if (error) {
-      removeMediaFiles([path, meta.poster_path]).catch(() => {});
+      removeMediaFiles([path, meta.poster_path, meta.thumb ? thumbOf(path) : null]).catch(() => {});
       throw error;
     }
     const localUrl = messages.find((m) => m.id === id)?.local?.url;
@@ -783,7 +798,7 @@ async function deleteMessage(message) {
     const rows = await rpc("delete_message", { p_message: message.id });
     merge([{ ...message, body: null, media_path: null, meta: { deleted: true }, local: null, pending: false, failed: false }]);
     render();
-    const files = (rows || []).flatMap((r) => [r.media_path, r.poster_path]);
+    const files = (rows || []).flatMap((r) => [r.media_path, r.poster_path, photoThumbOf(r.media_path)]);
     removeMediaFiles(files).catch(() => {});
     refreshChats();
   } catch (error) {
@@ -1380,6 +1395,10 @@ async function forwardTo(conv, message) {
         const poster = `${conv.id}/${row.id}-poster.jpg`;
         const copied = await sb.storage.from("media").copy(row.meta.poster_path, poster);
         row.meta.poster_path = copied.error ? null : poster;
+      }
+      if (row.meta.thumb) {   // the photo's preview goes along (web 1.10.17)
+        const copied = await sb.storage.from("media").copy(thumbOf(message.media_path), thumbOf(row.media_path));
+        if (copied.error) delete row.meta.thumb;
       }
     }
     const { data, error } = await sb.from("messages").insert(row).select().single();

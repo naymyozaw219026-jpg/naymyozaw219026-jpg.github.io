@@ -10,7 +10,7 @@ import {
   formatChatId, formatListTime,
 } from "./ui.js";
 import { t, getLang, setLang } from "./i18n.js";
-import { uploadAvatar, removeOldAvatars, removeMediaFiles, clearUrlCache, isPhoto, canAutoSave } from "./media.js";
+import { uploadAvatar, removeOldAvatars, removeMediaFiles, clearUrlCache, isPhoto, canAutoSave, thumbOf } from "./media.js";
 import {
   pushState, enablePush, disablePush, installApp, canInstall, isStandalone, isIos, onLogout,
   sendTestNotification, checkForUpdate, notifyRating, myPushEndpoint, isNativeApp, callScreenPermission, allowCallScreen,
@@ -22,6 +22,7 @@ import { shareMyUsername, openChatWith } from "./contacts.js";
 import { chatHeadsOn, setChatHeads, isApk, tellApk } from "./chatheads.js";
 import { openSwitcher, savedAccounts, otherAccounts, logoutCurrent, accountGone } from "./accounts.js";
 import { describeDevice } from "./devices.js";
+import { dataSaverMode, setDataSaverMode, dataSaverOn } from "./datasaver.js";
 
 const PHONE = /^[0-9+() -]{0,20}$/;
 let currentPage = "";
@@ -684,7 +685,7 @@ async function deleteAccount() {
   try {
     // Remove my photos/videos and profile photos first (files are not removed with the account).
     const { data } = await sb.from("messages").select("media_path, meta").eq("sender_id", state.me.id).not("media_path", "is", null).limit(1000);
-    await removeMediaFiles((data || []).flatMap((m) => [m.media_path, m.meta?.poster_path])).catch(() => {});
+    await removeMediaFiles((data || []).flatMap((m) => [m.media_path, m.meta?.poster_path, m.meta?.thumb ? thumbOf(m.media_path) : null])).catch(() => {});
     await removeOldAvatars(state.me.id).catch(() => {});
     await onLogout();
     const id = state.me.id;
@@ -739,7 +740,19 @@ function showRules() {
 // --- Data usage ---
 
 function dataPage(box) {
+  // web 1.10.17 (LOW-DATA-PLAN.md D): data saver — automatic on a 2G line, or always / never
+  const now = el("p", { class: "note", "data-saver-now": "" });
+  const showNow = () => (now.textContent = t("dataSaverNow", { state: t(dataSaverOn() ? "dataSaverIsOn" : "dataSaverIsOff") }));
+  showNow();
   box.append(
+    card(t("dataSaver"),
+      radios("dataSaver", [["auto", t("dataSaverAuto")], ["on", t("dataSaverOn")], ["off", t("dataSaverOff")]],
+        dataSaverMode(), (v) => {
+          setDataSaverMode(v);
+          showNow();
+        }),
+      now,
+      el("p", { class: "note" }, t("dataSaverNote"))),
     card(t("autoDownload"),
       radios("autoDownload", [["always", t("always")], ["wifi", t("wifiOnly")], ["never", t("never")]],
         localStorage.getItem("autoDownload") || "always", (v) => localStorage.setItem("autoDownload", v)),

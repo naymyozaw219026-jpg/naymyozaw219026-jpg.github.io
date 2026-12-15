@@ -1,24 +1,62 @@
 // Service worker: opens the app from the files kept on the phone (fast, also without internet) and shows
 // notifications for new messages and calls when the app is closed.
-const VERSION = "1.10.16";   // = APP_VERSION in js/config.js (the install checks the website serves it)
+const VERSION = "1.10.17";   // = APP_VERSION in js/config.js (the install checks the website serves it)
 const CACHE = `fita-${VERSION}`;
-const SHELL = [
-  "./",
-  "index.html",
-  "manifest.webmanifest",
-  "css/style.css",
-  "vendor/supabase.js", "vendor/qrcode.js",
-  "js/app.js", "js/auth.js", "js/calllog.js", "js/calls.js", "js/chat.js", "js/chats.js", "js/config.js",
-  "js/contacts.js", "js/db.js", "js/emoji.js", "js/i18n.js", "js/media.js", "js/presence.js", "js/profile.js",
-  "js/push.js", "js/realtime.js", "js/sounds.js", "js/ui.js", "js/update.js", "js/network.js", "js/viewport.js", "js/groups.js", "js/permissions.js", "js/video.js", "js/report.js", "js/stories.js", "js/chatheads.js", "js/qr.js", "js/accounts.js", "js/devices.js", "js/heic-worker.js",
-  "icons/icon-192.png", "icons/icon-96.png", "icons/badge-96.png", "icons/favicon-32.png",
-];
+// Web 1.10.17 (LOW-DATA-PLAN.md C): each of the app's own files with a fingerprint of its content (written by
+// tests/tools/shell-hashes.mjs — run it at every release; tests/update.test.mjs and deploy.ps1 check it).
+// An update downloads only the files whose fingerprint changed; the others are copied from the version
+// already on the phone (most updates change a few files: tens of KB instead of ~0.4 MB on a slow line).
+const SHELL = {
+  "./": "e1b7ba74ebbf",
+  "index.html": "e1b7ba74ebbf",
+  "manifest.webmanifest": "d1d7d0f58a68",
+  "css/style.css": "4bad128ec2bf",
+  "vendor/supabase.js": "8816af04d991",
+  "vendor/qrcode.js": "f2659f3cf876",
+  "js/app.js": "02e16d5f6232",
+  "js/auth.js": "836049238f32",
+  "js/calllog.js": "f7ff6aa180cd",
+  "js/calls.js": "9bfa64061339",
+  "js/chat.js": "0b93452e63fb",
+  "js/chats.js": "b48bf2036829",
+  "js/config.js": "be33a630a7fc",
+  "js/contacts.js": "3064cad5ce30",
+  "js/db.js": "67dfb58b74fa",
+  "js/emoji.js": "7d337958c902",
+  "js/i18n.js": "f2a47a4329a5",
+  "js/media.js": "2720513419f2",
+  "js/presence.js": "c3cab3bc7430",
+  "js/profile.js": "669422c7fde3",
+  "js/push.js": "67d303c28eec",
+  "js/realtime.js": "bb3c623ea5f1",
+  "js/sounds.js": "88a732b8a07e",
+  "js/ui.js": "749eaef138bb",
+  "js/update.js": "04b4e35e2c1e",
+  "js/network.js": "402adb96ae4e",
+  "js/viewport.js": "a714add474db",
+  "js/groups.js": "93f54ab9e6ad",
+  "js/permissions.js": "bd55ef37302d",
+  "js/video.js": "97c2df32018c",
+  "js/report.js": "1e84c85636d6",
+  "js/stories.js": "577f37de6097",
+  "js/chatheads.js": "1453ce3ad1dd",
+  "js/qr.js": "80984114fca2",
+  "js/accounts.js": "64ff8e7b7819",
+  "js/devices.js": "ce5184ab79fc",
+  "js/heic-worker.js": "17ee61ee36d9",
+  "js/datasaver.js": "5393fedc6d01",
+  "icons/icon-192.png": "953f4dc3ecba",
+  "icons/icon-96.png": "4fd9d2ea24d7",
+  "icons/badge-96.png": "369bc61f0d00",
+  "icons/favicon-32.png": "c0163efa86f9",
+};
 
 // Web 1.10.12 (FAST-START-PLAN.md A): the app's own files (SHELL) come from the phone first — the app no
 // longer waits for the website to answer "not changed" about 30 files at every start (seconds on a slow
 // line in Myanmar). A new version gets its own cache, filled completely here before it takes over;
 // js/update.js reloads the app only after that.
-const SHELL_URLS = new Set(SHELL.map((path) => new URL(path, self.location.href).href));
+const SHELL_URLS = new Set(Object.keys(SHELL).map((path) => new URL(path, self.location.href).href));
+const PRINTS = "fingerprints.json";   // kept in each version's copy: the fingerprints of the files in it
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
@@ -28,16 +66,47 @@ self.addEventListener("install", (event) => {
     const config = await fetch("js/config.js", { cache: "reload" }).then((response) => (response.ok ? response.text() : ""));
     const served = config.match(/APP_VERSION:\s*"([^"]+)"/)?.[1];
     if (served !== VERSION) throw new Error(`the website serves ${served || "nothing"}, not ${VERSION}`);
-    const cache = await caches.open(CACHE);
-    await Promise.all(SHELL.map(async (path) => {
+    const before = await copyOnPhone();
+    const files = await Promise.all(Object.keys(SHELL).map(async (path) => {
+      // web 1.10.17: not changed since the version on the phone — copied from there, nothing downloaded
+      if (before && SHELL[path] && before.prints[path] === SHELL[path]) {
+        const kept = await before.cache.match(path);
+        if (kept) return [path, kept];
+      }
       // "reload": past the phone's web cache (GitHub Pages says "keep 10 minutes")
       const response = await fetch(path, { cache: "reload" });
       // (a file no longer on the website: not kept; a redirected answer can't open a page)
-      if (response.ok && !response.redirected) await cache.put(path, response);
+      if (!response.ok || response.redirected) return null;
+      // the website must serve this version's copy of the file too (right after an update GitHub Pages
+      // can still answer with an old one for a moment): otherwise this version waits for the next check
+      if ((await fingerprint(response.clone())) !== SHELL[path]) throw new Error(`the website serves another ${path}`);
+      return [path, response];
     }));
+    // only now, with every file at hand: this version's copy (never a half-filled one)
+    const cache = await caches.open(CACHE);
+    await Promise.all(files.filter(Boolean).map(([path, response]) => cache.put(path, response)));
+    await cache.put(PRINTS, new Response(JSON.stringify(SHELL), { headers: { "content-type": "application/json" } }));
     await self.skipWaiting();
   })());
 });
+
+/** The version already on the phone: its copy and the fingerprints of what is in it (null: none, or from
+ *  before 1.10.17 — then everything is downloaded, as before). */
+async function copyOnPhone() {
+  for (const key of (await caches.keys()).reverse()) {
+    if (key === CACHE || !key.startsWith("fita-")) continue;
+    const cache = await caches.open(key);
+    const prints = await cache.match(PRINTS).then((response) => response?.json()).catch(() => null);
+    if (prints) return { cache, prints };
+  }
+  return null;
+}
+
+/** A file's fingerprint: the start of its SHA-256 (as tests/tools/shell-hashes.mjs makes it). */
+async function fingerprint(response) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await response.arrayBuffer()));
+  return [...digest.slice(0, 6)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 // js/update.js asks which version this service worker keeps on the phone
 self.addEventListener("message", (event) => {

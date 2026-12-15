@@ -11,6 +11,7 @@ import { getConversation, getConversations, loadChats } from "./chats.js";
 import { isGroup, groupPerson, getMembers, loadMembers } from "./groups.js";
 import { notifyCall, notifyCallEnded, appPlugin, endAppCallScreen } from "./push.js";
 import { startRingtone, startRingback, stopRinging, playEndSound } from "./sounds.js";
+import { dataSaverOn, videoTooHeavy, onDataSaverChange } from "./datasaver.js";
 
 /**
  * The call in progress:
@@ -95,6 +96,7 @@ export function initCalls() {
   document.addEventListener("visibilitychange", onAppVisibility);
   window.addEventListener("online", onNetworkChange);
   navigator.connection?.addEventListener?.("change", onNetworkChange);
+  onDataSaverChange(onDataSaverSwitch);   // web 1.10.17: data saver on / off, 2G <-> 4G during a call
   $("#btn-accept").addEventListener("click", () => acceptIncoming());
   $("#incoming-media-help").addEventListener("click", () => showMediaHelp());
   $("#btn-decline").addEventListener("click", () => declineIncoming());
@@ -443,7 +445,7 @@ export async function startCall(conversationId, kind) {
     await a.pc.setLocalDescription(offer);
     a.offerSeq = 1;
     a.lastOfferAt = Date.now();
-    await sendSignal(a, "offer", { type: offer.type, sdp: offer.sdp, n: a.offerSeq });
+    await sendSignal(a, "offer", { type: offer.type, sdp: sdpToSend(a, a.pc, offer.sdp), n: a.offerSeq });
   } catch (error) {
     console.error(error);
     endWith("failed");
@@ -467,6 +469,8 @@ function newCall(call, role, other, stream) {
     camOn: stream.getVideoTracks().length > 0,
     ended: false, wakeLock: null, restartTimer: null, restarted: 0, connectTimer: null, qualityTimer: null, weak: false,
     remoteCam: false, remoteCamSeen: false, remoteCamOff: false, videoStalled: false, away: false, remoteAway: false, videoWatch: null, audioSender: null, routes: null, speakerOn: false, busy: false,
+    // the other phone saves data / is on 2G (it says so with its camera state — web 1.10.17)
+    remoteLean: false, remoteHeavy: false,
     pollTimer: null, slowTimer: null, lastSignal: 0, savedAt: 0,
     // the line dropped during the call (see lineLost): since when, tries so far, my offers (numbered)
     lostAt: 0, retries: 0, retryTimer: null, offerSeq: 0, lastOfferAt: 0, nudgedAt: 0,
@@ -599,7 +603,8 @@ function watchRemoteVideo(a) {
 function sendCameraState(a) {
   if (active !== a || !a.channel || a.channel.state !== "joined") return;
   // from: who it is (a group call); mic: muted or not (shown on my picture in a group call)
-  const payload = { on: a.camOn, away: Boolean(a.away), mic: a.micOn, from: state.me.id };
+  // lean: data saver is on here — send me less; slow: this line is 2G — no video either way (web 1.10.17)
+  const payload = { on: a.camOn, away: Boolean(a.away), mic: a.micOn, from: state.me.id, lean: dataSaverOn(), slow: videoTooHeavy() };
   a.channel.send({ type: "broadcast", event: "camera", payload }).catch?.(() => {});
 }
 
@@ -608,6 +613,7 @@ function onRemoteCamera(a, payload) {
   if (a.group) return onPeerCamera(a, payload);
   a.remoteCamOff = !payload.on;
   a.remoteAway = Boolean(payload.away);
+  if (theirLine(a, payload)) tuneSenders(a);
   if ((a.remoteCamOff || a.remoteAway) && a.remoteCam) {
     a.remoteCam = false;
     a.videoStalled = false;
@@ -715,7 +721,8 @@ async function handleSignal(a, signal) {
     await pc.setLocalDescription(answer);
     // n: which offer this answers (the caller may have sent a newer one meanwhile).
     // Not waited for: on a bad line sending can take long, and a newer offer shouldn't wait behind it.
-    sendSignal(a, "answer", n ? { type: answer.type, sdp: answer.sdp, n } : { type: answer.type, sdp: answer.sdp });
+    const answerSdp = sdpToSend(a, pc, answer.sdp);
+    sendSignal(a, "answer", n ? { type: answer.type, sdp: answerSdp, n } : { type: answer.type, sdp: answerSdp });
   } else if (signal.type === "answer") {
     if (pc.signalingState !== "have-local-offer") return;
     const { type, sdp, n } = signal.payload || {};
@@ -875,27 +882,84 @@ async function tuneSenders(a) {
   // a group call sends one picture to each person (mesh): less for each the more there are
   // (2 people 0.8 Mbit/s, 3: 0.5, 4: 0.35, 5–6: 0.25 — so it still works on a weak Myanmar line)
   const others = a.group ? Math.max(1, a.peers.size) : 1;
-  const cap = a.weak ? 300000 : [800000, 500000, 350000][others - 1] || 250000;
-  const smaller = a.weak || others >= 4 ? 2 : others === 3 ? 1.5 : 1;
-  for (const sender of pcsOf(a).flatMap((pc) => pc.getSenders())) {
-    if (!sender.track) continue;
-    try {
-      const params = sender.getParameters();
-      if (!params.encodings?.length) continue;
-      if (sender.track.kind === "video") {
-        // weak line: smaller and fewer pictures, so the video keeps going instead of stopping
-        params.encodings[0].maxBitrate = cap;
-        params.encodings[0].maxFramerate = a.weak ? 15 : 30;
-        params.encodings[0].scaleResolutionDownBy = smaller;
-      } else {
-        params.encodings[0].priority = "high";
-        params.encodings[0].networkPriority = "high";
+  // one line per person: its connection, and what that person told us about their phone
+  const lines = a.group ? [...a.peers.values()].filter((p) => !p.closed).map((p) => [p.pc, p]) : a.pc ? [[a.pc, a]] : [];
+  // data saver (web 1.10.17, LOW-DATA-PLAN.md A) here or on the other phone: a light call both ways
+  const lean = dataSaverOn() || lines.some(([, them]) => them.remoteLean);
+  let cap = a.weak ? 300000 : [800000, 500000, 350000][others - 1] || 250000;
+  let smaller = a.weak || others >= 4 ? 2 : others === 3 ? 1.5 : 1;
+  if (lean) {
+    cap = Math.min(cap, LEAN_VIDEO_BITRATE);
+    smaller = Math.max(smaller, 2);
+  }
+  for (const [pc, them] of lines) {
+    for (const sender of pc.getSenders()) {
+      if (!sender.track) continue;
+      try {
+        const params = sender.getParameters();
+        if (!params.encodings?.length) continue;
+        if (sender.track.kind === "video") {
+          // weak line: smaller and fewer pictures, so the video keeps going instead of stopping
+          params.encodings[0].maxBitrate = cap;
+          params.encodings[0].maxFramerate = a.weak || lean ? 15 : 30;
+          params.encodings[0].scaleResolutionDownBy = smaller;
+          // 2G here or there: no video can get through — it waits, the sound goes on (back on a better line)
+          params.encodings[0].active = !(videoTooHeavy() || them.remoteHeavy);
+        } else {
+          params.encodings[0].priority = "high";
+          params.encodings[0].networkPriority = "high";
+          // data saver: a lighter voice (Opus at ~16 kbit/s still sounds clear); off: the browser's own
+          if (lean) params.encodings[0].maxBitrate = LEAN_AUDIO_BITRATE;
+          else delete params.encodings[0].maxBitrate;
+        }
+        await sender.setParameters(params);
+      } catch {
+        // not supported here: the browser's own adapting still works
       }
-      await sender.setParameters(params);
-    } catch {
-      // not supported here: the browser's own adapting still works
     }
   }
+}
+
+// Data saver (web 1.10.17): video ~0.25 Mbit/s (~2 MB a minute instead of ~6), a lighter voice
+const LEAN_VIDEO_BITRATE = 250000;
+const LEAN_AUDIO_BITRATE = 16000;
+
+/**
+ * Data saver: the voice in bigger packets (60 ms instead of 20) — with the lower bitrate above a voice call
+ * takes ~20 kbit/s instead of ~50 (measured: most of a voice call's data is packet headers). It is asked for
+ * in the offer / answer I send, so it sets how the OTHER phone sends to me; an answer repeats it when the
+ * offer asked for it, so both ways are light. (Data saver off and not asked: the description goes unchanged.)
+ */
+function sdpToSend(them, pc, sdp) {
+  const asked = /\r\na=ptime:60\r\n/.test(pc?.remoteDescription?.sdp || "");
+  if (!sdp || !(dataSaverOn() || them.remoteLean || asked) || /\r\na=ptime:/.test(sdp)) return sdp;
+  return sdp.replace(/(\r\na=rtpmap:\d+ opus\/48000\/2\r\n)/gi, "$1a=ptime:60\r\n");
+}
+
+/** What the other phone said about its line (data saver / 2G); true when that changed. */
+function theirLine(them, payload) {
+  const lean = payload.lean === true, heavy = payload.slow === true;
+  if (lean === them.remoteLean && heavy === them.remoteHeavy) return false;
+  them.remoteLean = lean;
+  them.remoteHeavy = heavy;
+  return true;
+}
+
+/** Data saver turned on / off, or the line went 2G <-> 4G: tell the other phone(s), and send to match. */
+function onDataSaverSwitch() {
+  const a = active;
+  if (!a || a.ended) return;
+  sendCameraState(a);
+  tuneSenders(a);
+  refreshStatus(a);
+}
+
+/** 2G here or on the other phone, in a call with video: the video waits (said on screen). */
+function videoHeld(a) {
+  const video = a.kind === "video" || a.camOn || a.remoteCamSeen;
+  if (!video) return false;
+  if (videoTooHeavy()) return true;
+  return a.group ? [...a.peers.values()].some((p) => !p.closed && p.remoteHeavy) : a.remoteHeavy;
 }
 
 /** Every 3 s during a call: much lost sound or a long delay = "Weak connection" under the name. */
@@ -945,11 +1009,12 @@ function waitForConnection(a) {
  *  (With their picture on screen it is a small note above the buttons, otherwise under their name.) */
 function refreshStatus(a) {
   if (active !== a || !a.startedAt) return;   // before that the steps say what happens (Calling…, Connecting…)
-  if (a.group) return setStatus(a.weak ? t("weakConnection") : "");   // the rest shows on each person's picture
+  if (a.group) return setStatus(videoHeld(a) ? t("videoHeld") : a.weak ? t("weakConnection") : "");   // the rest shows on each person's picture
   const connection = a.pc?.connectionState;
   setStatus(a.lostAt || connection === "disconnected" || connection === "failed" ? t("reconnecting")
     // left the app: only their picture stops (the sound goes on) — nothing to say in a voice call
     : a.remoteAway ? (a.remoteCamSeen && !a.remoteCamOff ? t("theyStepOut") : "")
+    : videoHeld(a) ? t("videoHeld")
     : a.videoStalled ? t("videoPaused")
     : a.weak ? t("weakConnection")
     : a.remoteCamOff && a.remoteCamSeen ? t("theirCameraOff")
@@ -972,7 +1037,7 @@ function restartIce(a) {
     const offer = await pc.createOffer({ iceRestart: true });
     await pc.setLocalDescription(offer);
     a.offerSeq++;
-    sendSignal(a, "offer", { type: offer.type, sdp: offer.sdp, n: a.offerSeq });
+    sendSignal(a, "offer", { type: offer.type, sdp: sdpToSend(a, pc, offer.sdp), n: a.offerSeq });
   }).catch((error) => console.warn(error));
 }
 
@@ -2451,7 +2516,7 @@ function offerTo(a, userId) {
     peer.offerSeq = 1;
     peer.lastOfferAt = Date.now();
     // fresh: a new connection (they replace any old one they still have with me)
-    await sendSignal(a, "offer", { type: offer.type, sdp: offer.sdp, fresh: true, n: peer.offerSeq }, userId);
+    await sendSignal(a, "offer", { type: offer.type, sdp: sdpToSend(peer, peer.pc, offer.sdp), fresh: true, n: peer.offerSeq }, userId);
   });
 }
 
@@ -2504,7 +2569,8 @@ async function handlePeerSignal(a, peer, signal) {
     await flushCandidates(pc, peer.pendingCandidates);
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
-    sendSignal(a, "answer", n ? { type: answer.type, sdp: answer.sdp, n } : { type: answer.type, sdp: answer.sdp }, to);   // (not waited for)
+    const answerSdp = sdpToSend(peer, pc, answer.sdp);
+    sendSignal(a, "answer", n ? { type: answer.type, sdp: answerSdp, n } : { type: answer.type, sdp: answerSdp }, to);   // (not waited for)
   } else if (signal.type === "answer") {
     if (pc.signalingState !== "have-local-offer") return;
     const { type, sdp, n } = signal.payload || {};
@@ -2569,7 +2635,7 @@ function restartPeer(a, peer) {
     await peer.pc.setLocalDescription(offer);
     peer.offerSeq = (peer.offerSeq || 0) + 1;
     // not waited for (a bad line): the signals for this connection shouldn't wait behind it
-    sendSignal(a, "offer", { type: offer.type, sdp: offer.sdp, n: peer.offerSeq }, peer.legacy ? null : peer.id);
+    sendSignal(a, "offer", { type: offer.type, sdp: sdpToSend(peer, peer.pc, offer.sdp), n: peer.offerSeq }, peer.legacy ? null : peer.id);
   });
 }
 
@@ -2629,6 +2695,10 @@ function onPeerCamera(a, payload) {
   peer.remoteCamOff = !payload.on;
   peer.remoteAway = Boolean(payload.away);
   if (typeof payload.mic === "boolean") peer.remoteMic = payload.mic;
+  if (theirLine(peer, payload)) {
+    tuneSenders(a);
+    refreshStatus(a);
+  }
   if ((peer.remoteCamOff || peer.remoteAway) && peer.remoteCam) peer.remoteCam = false;
   renderGrid(a);
 }

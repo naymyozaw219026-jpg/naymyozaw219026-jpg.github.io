@@ -1,5 +1,6 @@
 // The Supabase connection and the logged-in person, shared by every other file.
 import { CONFIG } from "./config.js";
+import { slowLine } from "./datasaver.js";
 
 export const isConfigured =
   CONFIG.SUPABASE_URL.startsWith("https://") && CONFIG.SUPABASE_KEY.length > 20;
@@ -37,7 +38,8 @@ export const googleAnswer = (() => {
 // app shows "Can't connect" and tries again instead of waiting for ever (seen 2026-12-11: a phone stuck
 // on the start screen). Only reads (GET): a message sent or a login renewed that already reached the
 // server must never be sent a second time.
-const READ_TIMEOUT = () => window.FITA_READ_TIMEOUT || 15000;
+// Web 1.10.17 (LOW-DATA-PLAN.md C): on a 2G line an answer can take that long — there it waits 30 seconds.
+const READ_TIMEOUT = () => window.FITA_READ_TIMEOUT || (slowLine() ? 30000 : 15000);
 function timedFetch(input, init = {}) {
   const url = typeof input === "string" ? input : input.url;
   const method = String(init.method || (typeof input === "string" ? "GET" : input.method) || "GET").toUpperCase();
@@ -135,7 +137,8 @@ export function directUrl(url) {
 /** true when the server really answers (its health check says OK); false when blocked, offline or too slow. */
 async function reachable(base) {
   const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(), 5000);
+  // (2G: 15 s — a first connection there takes seconds, and a slow answer is no reason to change the way)
+  const timer = setTimeout(() => stop.abort(), slowLine() ? 15000 : 5000);
   try {
     const res = await fetch(`${base}/auth/v1/health`, { headers: { apikey: CONFIG.SUPABASE_KEY }, cache: "no-store", signal: stop.signal });
     return res.ok;
