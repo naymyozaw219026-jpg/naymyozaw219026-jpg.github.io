@@ -11,7 +11,7 @@ import { getConversation, getConversations, loadChats } from "./chats.js";
 import { isGroup, groupPerson, getMembers, loadMembers } from "./groups.js";
 import { notifyCall, notifyCallEnded, appPlugin, endAppCallScreen } from "./push.js";
 import { startRingtone, startRingback, stopRinging, playEndSound } from "./sounds.js";
-import { dataSaverOn, videoTooHeavy, onDataSaverChange } from "./datasaver.js";
+import { dataSaverOn, smallVideo, onDataSaverChange } from "./datasaver.js";
 
 /**
  * The call in progress:
@@ -603,8 +603,8 @@ function watchRemoteVideo(a) {
 function sendCameraState(a) {
   if (active !== a || !a.channel || a.channel.state !== "joined") return;
   // from: who it is (a group call); mic: muted or not (shown on my picture in a group call)
-  // lean: data saver is on here — send me less; slow: this line is 2G — no video either way (web 1.10.17)
-  const payload = { on: a.camOn, away: Boolean(a.away), mic: a.micOn, from: state.me.id, lean: dataSaverOn(), slow: videoTooHeavy() };
+  // lean: data saver is on here — send me less (web 1.10.17); slow: this line is 2G — a small video both ways (web 1.10.18)
+  const payload = { on: a.camOn, away: Boolean(a.away), mic: a.micOn, from: state.me.id, lean: dataSaverOn(), slow: smallVideo() };
   a.channel.send({ type: "broadcast", event: "camera", payload }).catch?.(() => {});
 }
 
@@ -903,8 +903,16 @@ async function tuneSenders(a) {
           params.encodings[0].maxBitrate = cap;
           params.encodings[0].maxFramerate = a.weak || lean ? 15 : 30;
           params.encodings[0].scaleResolutionDownBy = smaller;
-          // 2G here or there: no video can get through — it waits, the sound goes on (back on a better line)
-          params.encodings[0].active = !(videoTooHeavy() || them.remoteHeavy);
+          // 2G here or there (web 1.10.18, LOW-DATA-PLAN.md E — user: "2G လည်း video call ရအောင်"): the video goes
+          // on, small. The voice has the higher priority, so on a line too weak even for this the browser lowers
+          // the picture first and the sound goes on. (1.10.17 stopped the video on 2G: the user didn't want that.)
+          if (smallVideo() || them.remoteHeavy) {
+            const { width = 640, height = 480 } = sender.track.getSettings?.() || {};
+            params.encodings[0].maxBitrate = Math.min(cap, a.group ? SMALL_GROUP_BITRATE : SMALL_VIDEO_BITRATE);
+            params.encodings[0].maxFramerate = 12;
+            params.encodings[0].scaleResolutionDownBy = Math.max(smaller, Math.min(width, height) / SMALL_VIDEO_SIDE);
+          }
+          params.encodings[0].active = true;
         } else {
           params.encodings[0].priority = "high";
           params.encodings[0].networkPriority = "high";
@@ -913,6 +921,7 @@ async function tuneSenders(a) {
           else delete params.encodings[0].maxBitrate;
         }
         await sender.setParameters(params);
+        if (sender.track.kind === "video") await keepPictureSize(sender, smallVideo() || them.remoteHeavy);
       } catch {
         // not supported here: the browser's own adapting still works
       }
@@ -920,9 +929,29 @@ async function tuneSenders(a) {
   }
 }
 
+/** 2G: the small picture keeps its size — when the line can't carry it, fewer pictures a second instead of an
+ *  even smaller one (in the test the browser made it 72 px high: nothing to see). Otherwise the browser's own way.
+ *  (A separate step: a browser that doesn't know this setting still gets the limits above.) */
+async function keepPictureSize(sender, small) {
+  try {
+    const params = sender.getParameters();
+    const want = small ? "maintain-resolution" : "balanced";
+    if (params.degradationPreference === want || (!small && !params.degradationPreference)) return;
+    params.degradationPreference = want;
+    await sender.setParameters(params);
+  } catch {
+    // not supported here
+  }
+}
+
 // Data saver (web 1.10.17): video ~0.25 Mbit/s (~2 MB a minute instead of ~6), a lighter voice
 const LEAN_VIDEO_BITRATE = 250000;
 const LEAN_AUDIO_BITRATE = 16000;
+// 2G (web 1.10.18): a small video — ~144 px high (640×480 → 192×144), ~120 kbit/s (~1 MB a minute with the voice);
+// in a group call each person gets ~80 kbit/s
+const SMALL_VIDEO_SIDE = 144;
+const SMALL_VIDEO_BITRATE = 120000;
+const SMALL_GROUP_BITRATE = 80000;
 
 /**
  * Data saver: the voice in bigger packets (60 ms instead of 20) — with the lower bitrate above a voice call
@@ -954,11 +983,11 @@ function onDataSaverSwitch() {
   refreshStatus(a);
 }
 
-/** 2G here or on the other phone, in a call with video: the video waits (said on screen). */
-function videoHeld(a) {
+/** 2G here or on the other phone, in a call with video: the video goes small (said on screen). */
+function videoSmall(a) {
   const video = a.kind === "video" || a.camOn || a.remoteCamSeen;
   if (!video) return false;
-  if (videoTooHeavy()) return true;
+  if (smallVideo()) return true;
   return a.group ? [...a.peers.values()].some((p) => !p.closed && p.remoteHeavy) : a.remoteHeavy;
 }
 
@@ -1009,12 +1038,12 @@ function waitForConnection(a) {
  *  (With their picture on screen it is a small note above the buttons, otherwise under their name.) */
 function refreshStatus(a) {
   if (active !== a || !a.startedAt) return;   // before that the steps say what happens (Calling…, Connecting…)
-  if (a.group) return setStatus(videoHeld(a) ? t("videoHeld") : a.weak ? t("weakConnection") : "");   // the rest shows on each person's picture
+  if (a.group) return setStatus(videoSmall(a) ? t("videoSmall") : a.weak ? t("weakConnection") : "");   // the rest shows on each person's picture
   const connection = a.pc?.connectionState;
   setStatus(a.lostAt || connection === "disconnected" || connection === "failed" ? t("reconnecting")
     // left the app: only their picture stops (the sound goes on) — nothing to say in a voice call
     : a.remoteAway ? (a.remoteCamSeen && !a.remoteCamOff ? t("theyStepOut") : "")
-    : videoHeld(a) ? t("videoHeld")
+    : videoSmall(a) ? t("videoSmall")
     : a.videoStalled ? t("videoPaused")
     : a.weak ? t("weakConnection")
     : a.remoteCamOff && a.remoteCamSeen ? t("theirCameraOff")

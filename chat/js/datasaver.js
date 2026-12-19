@@ -31,8 +31,9 @@ export function dataSaverOn() {
   return Boolean(navigator.connection?.saveData) || slowLine();
 }
 
-/** 2G and data saving not turned off: a call's video waits, the sound goes on. */
-export function videoTooHeavy() {
+/** 2G and data saving not turned off: a call's video goes on, small (web 1.10.18, LOW-DATA-PLAN.md E):
+ *  a small picture (~144 px high), ~12 a second, ~120 kbit/s — and the sound comes first. */
+export function smallVideo() {
   return dataSaverMode() !== "off" && slowLine();
 }
 

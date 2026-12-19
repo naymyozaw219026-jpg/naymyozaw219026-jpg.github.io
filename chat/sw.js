@@ -1,6 +1,6 @@
 // Service worker: opens the app from the files kept on the phone (fast, also without internet) and shows
 // notifications for new messages and calls when the app is closed.
-const VERSION = "1.10.17";   // = APP_VERSION in js/config.js (the install checks the website serves it)
+const VERSION = "1.10.18";   // = APP_VERSION in js/config.js (the install checks the website serves it)
 const CACHE = `fita-${VERSION}`;
 // Web 1.10.17 (LOW-DATA-PLAN.md C): each of the app's own files with a fingerprint of its content (written by
 // tests/tools/shell-hashes.mjs — run it at every release; tests/update.test.mjs and deploy.ps1 check it).
@@ -16,14 +16,14 @@ const SHELL = {
   "js/app.js": "02e16d5f6232",
   "js/auth.js": "836049238f32",
   "js/calllog.js": "f7ff6aa180cd",
-  "js/calls.js": "9bfa64061339",
+  "js/calls.js": "54147553946a",
   "js/chat.js": "0b93452e63fb",
   "js/chats.js": "b48bf2036829",
-  "js/config.js": "be33a630a7fc",
+  "js/config.js": "572020ce9409",
   "js/contacts.js": "3064cad5ce30",
   "js/db.js": "67dfb58b74fa",
   "js/emoji.js": "7d337958c902",
-  "js/i18n.js": "f2a47a4329a5",
+  "js/i18n.js": "5cebf56cc075",
   "js/media.js": "2720513419f2",
   "js/presence.js": "c3cab3bc7430",
   "js/profile.js": "669422c7fde3",
@@ -44,7 +44,7 @@ const SHELL = {
   "js/accounts.js": "64ff8e7b7819",
   "js/devices.js": "ce5184ab79fc",
   "js/heic-worker.js": "17ee61ee36d9",
-  "js/datasaver.js": "5393fedc6d01",
+  "js/datasaver.js": "be28ee7fbf84",
   "icons/icon-192.png": "953f4dc3ecba",
   "icons/icon-96.png": "4fd9d2ea24d7",
   "icons/badge-96.png": "369bc61f0d00",
