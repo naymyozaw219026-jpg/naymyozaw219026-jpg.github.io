@@ -357,8 +357,10 @@ export function initPasswordEyes(root = document) {
 const sameDay = (a, b) => a.toDateString() === b.toDateString();
 export const sameCalendarDay = sameDay;
 
+// web 1.11.0: Korean ("12월 25일", "오후 3:30") and Thai ("25 ธ.ค.", years in the Buddhist era as Thai phones show them)
+const LOCALES = { my: "my-MM", en: "en-US", ko: "ko-KR", th: "th-TH" };
 function locale() {
-  return getLang() === "my" ? "my-MM" : "en-US";
+  return LOCALES[getLang()] || "en-US";
 }
 
 export function formatTime(date) {

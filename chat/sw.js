@@ -1,16 +1,16 @@
 // Service worker: opens the app from the files kept on the phone (fast, also without internet) and shows
 // notifications for new messages and calls when the app is closed.
-const VERSION = "1.10.18";   // = APP_VERSION in js/config.js (the install checks the website serves it)
+const VERSION = "1.11.0";   // = APP_VERSION in js/config.js (the install checks the website serves it)
 const CACHE = `fita-${VERSION}`;
 // Web 1.10.17 (LOW-DATA-PLAN.md C): each of the app's own files with a fingerprint of its content (written by
 // tests/tools/shell-hashes.mjs — run it at every release; tests/update.test.mjs and deploy.ps1 check it).
 // An update downloads only the files whose fingerprint changed; the others are copied from the version
 // already on the phone (most updates change a few files: tens of KB instead of ~0.4 MB on a slow line).
 const SHELL = {
-  "./": "e1b7ba74ebbf",
-  "index.html": "e1b7ba74ebbf",
+  "./": "3738402c0f42",
+  "index.html": "3738402c0f42",
   "manifest.webmanifest": "d1d7d0f58a68",
-  "css/style.css": "4bad128ec2bf",
+  "css/style.css": "ab8ef751c883",
   "vendor/supabase.js": "8816af04d991",
   "vendor/qrcode.js": "f2659f3cf876",
   "js/app.js": "02e16d5f6232",
@@ -19,18 +19,18 @@ const SHELL = {
   "js/calls.js": "54147553946a",
   "js/chat.js": "0b93452e63fb",
   "js/chats.js": "b48bf2036829",
-  "js/config.js": "572020ce9409",
+  "js/config.js": "73477b9faddb",
   "js/contacts.js": "3064cad5ce30",
   "js/db.js": "67dfb58b74fa",
   "js/emoji.js": "7d337958c902",
-  "js/i18n.js": "5cebf56cc075",
+  "js/i18n.js": "d930915f6199",
   "js/media.js": "2720513419f2",
   "js/presence.js": "c3cab3bc7430",
-  "js/profile.js": "669422c7fde3",
+  "js/profile.js": "034e9edadade",
   "js/push.js": "67d303c28eec",
   "js/realtime.js": "bb3c623ea5f1",
   "js/sounds.js": "88a732b8a07e",
-  "js/ui.js": "749eaef138bb",
+  "js/ui.js": "f1d4b29655a0",
   "js/update.js": "04b4e35e2c1e",
   "js/network.js": "402adb96ae4e",
   "js/viewport.js": "a714add474db",

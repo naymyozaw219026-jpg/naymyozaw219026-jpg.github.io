@@ -184,9 +184,13 @@
         <!-- web 1.9.0: accounts saved on this phone (back to one without the password) -->
         <div class="login-accounts" id="login-accounts" hidden></div>
         <p class="auth-install"><a id="install-link" href="#"><svg class="i"><use href="#i-install"/></svg><span data-i18n="getApp"></span></a></p>
+        <!-- web 1.11.0 (LANGUAGES-PLAN.md): "Select language" — one list (js/i18n.js LANGUAGES), so more languages can come -->
         <div class="lang-row">
-          <label><input type="radio" class="lang-choice" name="lang-login" value="my"> မြန်မာ</label>
-          <label><input type="radio" class="lang-choice" name="lang-login" value="en"> English</label>
+          <label class="lang-select">
+            <svg class="i"><use href="#i-translate"/></svg>
+            <select class="lang-choice" id="lang-login" data-i18n-aria="selectLanguage"></select>
+            <svg class="i lang-select-chev"><use href="#i-chevron"/></svg>
+          </label>
         </div>
       </div>
     </section>
@@ -662,23 +666,26 @@
             if (key.indexOf("sb-") === 0 && key.slice(-11) === "-auth-token") lang = "my";
           }
         }
-        var my = lang === "my";
+        // web 1.11.0 (LANGUAGES-PLAN.md): Korean and Thai too; any other language shows English
+        var T = {
+          my: { slow: ["ချိတ်ဆက်တာ ကြာနေပါတယ်", "Internet ကို စစ်ကြည့်ပါ (Wi-Fi / mobile data ပြောင်းကြည့်ပါ)။ App က ဆက်ကြိုးစားနေပါတယ်။"],
+            app: ["Fita chat ကို ဖွင့်လို့ မရပါ", "Play Store မှာ “Android System WebView” နဲ့ “Chrome” ကို Update လုပ်ပြီး app ကို ပြန်ဖွင့်ပါ။"],
+            web: ["Fita chat ကို ဖွင့်လို့ မရပါ", "Browser (ဥပမာ Chrome) ကို Update လုပ်ပြီး ဒီစာမျက်နှာကို ပြန်ဖွင့်ပါ။"], again: "ပြန်ကြိုးစားမယ်" },
+          en: { slow: ["Connecting is taking long", "Check your internet (try Wi-Fi or mobile data). The app keeps trying."],
+            app: ["Fita chat can't start", "Update “Android System WebView” and “Chrome” in the Play Store, then open the app again."],
+            web: ["Fita chat can't start", "Update your browser (for example Chrome), then open this page again."], again: "Try again" },
+          ko: { slow: ["연결이 오래 걸리고 있어요", "인터넷을 확인하세요 (Wi-Fi나 모바일 데이터로 바꿔 보세요). 앱이 계속 시도하고 있어요."],
+            app: ["Fita chat을 시작할 수 없어요", "Play 스토어에서 “Android System WebView”와 “Chrome”을 업데이트한 뒤 앱을 다시 여세요."],
+            web: ["Fita chat을 시작할 수 없어요", "브라우저(예: Chrome)를 업데이트한 뒤 이 페이지를 다시 여세요."], again: "다시 시도" },
+          th: { slow: ["การเชื่อมต่อใช้เวลานาน", "ตรวจสอบอินเทอร์เน็ต (ลองสลับ Wi-Fi หรือดาต้ามือถือ) แอปกำลังพยายามต่อไป"],
+            app: ["เปิด Fita chat ไม่ได้", "อัปเดต “Android System WebView” และ “Chrome” ใน Play Store แล้วเปิดแอปอีกครั้ง"],
+            web: ["เปิด Fita chat ไม่ได้", "อัปเดตเบราว์เซอร์ (เช่น Chrome) แล้วเปิดหน้านี้อีกครั้ง"], again: "ลองใหม่" }
+        };
+        var words = T[lang] || T.en;
         var app = /FitaAndroid\//.test(navigator.userAgent);
         var started = window.__fitaStarted === true;
-        var title, text;
-        if (started) {
-          title = my ? "ချိတ်ဆက်တာ ကြာနေပါတယ်" : "Connecting is taking long";
-          text = my ? "Internet ကို စစ်ကြည့်ပါ (Wi-Fi / mobile data ပြောင်းကြည့်ပါ)။ App က ဆက်ကြိုးစားနေပါတယ်။"
-            : "Check your internet (try Wi-Fi or mobile data). The app keeps trying.";
-        } else if (app) {
-          title = my ? "Fita chat ကို ဖွင့်လို့ မရပါ" : "Fita chat can't start";
-          text = my ? "Play Store မှာ “Android System WebView” နဲ့ “Chrome” ကို Update လုပ်ပြီး app ကို ပြန်ဖွင့်ပါ။"
-            : "Update “Android System WebView” and “Chrome” in the Play Store, then open the app again.";
-        } else {
-          title = my ? "Fita chat ကို ဖွင့်လို့ မရပါ" : "Fita chat can't start";
-          text = my ? "Browser (ဥပမာ Chrome) ကို Update လုပ်ပြီး ဒီစာမျက်နှာကို ပြန်ဖွင့်ပါ။"
-            : "Update your browser (for example Chrome), then open this page again.";
-        }
+        var shown = started ? words.slow : app ? words.app : words.web;
+        var title = shown[0], text = shown[1];
         var box = document.createElement("div");
         box.className = "splash-help";
         box.setAttribute("role", "alert");
@@ -689,7 +696,7 @@
         var again = document.createElement("button");
         again.type = "button";
         again.className = "btn";
-        again.textContent = my ? "ပြန်ကြိုးစားမယ်" : "Try again";
+        again.textContent = words.again;
         again.onclick = function () {
           // web 1.10.12: the app's files come from the phone first (sw.js) — when the app could not even
           // start, the files kept on the phone go, so this start takes every file fresh from the website

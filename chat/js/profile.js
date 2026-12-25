@@ -9,7 +9,7 @@ import {
   $, el, icon, avatar, toast, errorText, confirmDialog, promptDialog, alertDialog, openSheet, shareText, setBusy, setIcon,
   formatChatId, formatListTime,
 } from "./ui.js";
-import { t, getLang, setLang } from "./i18n.js";
+import { t, getLang, setLang, LANGUAGES } from "./i18n.js";
 import { uploadAvatar, removeOldAvatars, removeMediaFiles, clearUrlCache, isPhoto, canAutoSave, thumbOf } from "./media.js";
 import {
   pushState, enablePush, disablePush, installApp, canInstall, isStandalone, isIos, onLogout,
@@ -308,7 +308,7 @@ function field(label, inputProps) {
 
 const THEMES = () => [["", t("themeSystem")], ["light", t("themeLight")], ["dark", t("themeDark")]];
 const TEXT_SIZES = () => [["", t("textNormal")], ["large", t("textLarge")], ["xlarge", t("textXLarge")]];
-const LANGS = [["my", "မြန်မာ"], ["en", "English"]];
+const LANGS = LANGUAGES;   // web 1.11.0: the one list in i18n.js (Korean and Thai too)
 const labelOf = (options, value) => (options.find(([v]) => v === value) || options[0])[1];
 
 /** Who can see my number, in a few words (the row in Settings). */
@@ -862,7 +862,8 @@ async function policyPage(box) {
     const response = await fetch(CONFIG.PRIVACY_URL, { cache: "no-cache" });
     if (!response.ok) throw new Error(String(response.status));
     const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-    const part = doc.querySelector(`[data-policy-lang="${getLang()}"]`) || doc.querySelector("[data-policy-lang]");
+    // the policy page is in Burmese and English: Korean and Thai read the English one (web 1.11.0)
+    const part = doc.querySelector(`[data-policy-lang="${getLang()}"]`) || doc.querySelector('[data-policy-lang="en"]') || doc.querySelector("[data-policy-lang]");
     if (!part) throw new Error("no policy");
     wait.replaceWith(el("article", { class: "policy" }, ...policyNodes(part.childNodes)));
   } catch {

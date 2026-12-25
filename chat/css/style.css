@@ -260,7 +260,13 @@ html.fit-height #app { height: var(--app-h); }
 .privacy-link a { color: var(--brand); font-weight: 600; text-decoration: none; }
 .terms { text-align: center; color: var(--text-2); font-size: 0.82rem; margin-top: 14px; }
 .terms .link-btn { font-size: 0.82rem; padding: 0; }
-.lang-row { display: flex; gap: 20px; justify-content: center; margin-top: 22px; color: var(--text-2); }
+.lang-row { display: flex; justify-content: center; margin-top: 22px; color: var(--text-2); }
+/* web 1.11.0: "Select language" — the phone's own list opens on a tap */
+.lang-select { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-2); }
+.lang-select select { appearance: none; -webkit-appearance: none; border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 600; padding: 9px 22px 9px 0; margin-right: -18px; cursor: pointer; }
+.lang-select select:focus-visible { outline: none; }
+.lang-select:focus-within { border-color: var(--brand); }
+.lang-select .lang-select-chev { transform: rotate(90deg); pointer-events: none; width: 18px; height: 18px; }
 .lang-row label, .choice label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 input[type="radio"], input[type="checkbox"] { accent-color: var(--brand); width: 18px; height: 18px; }
 
