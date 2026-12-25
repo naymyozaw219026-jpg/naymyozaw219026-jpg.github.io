@@ -3,7 +3,7 @@
 // Pages are chosen by the address (#/chats, #/chat/<id>, #/settings/account, ...), so the
 // phone's Back button, reloading, and links from notifications all work.
 import { sb, state, isConfigured, loadMe, checkLogin, checkRoute, routeKnown, googleAnswer, savedLogin, keepForStart, keptForStart, forgetStart } from "./db.js";
-import { applyI18n, getLang, t } from "./i18n.js";
+import { applyI18n, getLang, i18nReady, t } from "./i18n.js";
 import { $, $$, showScreen, toast, errorText, overlayOpen, alertDialog, hideSplash } from "./ui.js";
 import { CONFIG } from "./config.js";
 import * as auth from "./auth.js";
@@ -405,6 +405,7 @@ async function boot() {
   // web 1.10.11: the app's code runs (index.html's start check tells "can't run here" from "slow line")
   window.__fitaStarted = true;
   initViewport();
+  await i18nReady;   // web 1.12.0: the chosen language's file (from the phone — only a first start waits for the website)
   applyI18n();
   const textSize = localStorage.getItem("textSize");
   if (textSize) document.documentElement.dataset.textSize = textSize;

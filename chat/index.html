@@ -666,7 +666,7 @@
             if (key.indexOf("sb-") === 0 && key.slice(-11) === "-auth-token") lang = "my";
           }
         }
-        // web 1.11.0 (LANGUAGES-PLAN.md): Korean and Thai too; any other language shows English
+        // web 1.11.0 (LANGUAGES-PLAN.md): Korean and Thai too; 1.12.0: Vietnamese, Lao, Chinese; anything else: English
         var T = {
           my: { slow: ["ချိတ်ဆက်တာ ကြာနေပါတယ်", "Internet ကို စစ်ကြည့်ပါ (Wi-Fi / mobile data ပြောင်းကြည့်ပါ)။ App က ဆက်ကြိုးစားနေပါတယ်။"],
             app: ["Fita chat ကို ဖွင့်လို့ မရပါ", "Play Store မှာ “Android System WebView” နဲ့ “Chrome” ကို Update လုပ်ပြီး app ကို ပြန်ဖွင့်ပါ။"],
@@ -679,7 +679,19 @@
             web: ["Fita chat을 시작할 수 없어요", "브라우저(예: Chrome)를 업데이트한 뒤 이 페이지를 다시 여세요."], again: "다시 시도" },
           th: { slow: ["การเชื่อมต่อใช้เวลานาน", "ตรวจสอบอินเทอร์เน็ต (ลองสลับ Wi-Fi หรือดาต้ามือถือ) แอปกำลังพยายามต่อไป"],
             app: ["เปิด Fita chat ไม่ได้", "อัปเดต “Android System WebView” และ “Chrome” ใน Play Store แล้วเปิดแอปอีกครั้ง"],
-            web: ["เปิด Fita chat ไม่ได้", "อัปเดตเบราว์เซอร์ (เช่น Chrome) แล้วเปิดหน้านี้อีกครั้ง"], again: "ลองใหม่" }
+            web: ["เปิด Fita chat ไม่ได้", "อัปเดตเบราว์เซอร์ (เช่น Chrome) แล้วเปิดหน้านี้อีกครั้ง"], again: "ลองใหม่" },
+          vi: { slow: ["Kết nối đang lâu", "Hãy kiểm tra internet (thử Wi-Fi hoặc dữ liệu di động). Ứng dụng vẫn đang thử."],
+            app: ["Không mở được Fita chat", "Hãy cập nhật “Android System WebView” và “Chrome” trên Play Store, rồi mở lại ứng dụng."],
+            web: ["Không mở được Fita chat", "Hãy cập nhật trình duyệt (ví dụ Chrome), rồi mở lại trang này."], again: "Thử lại" },
+          lo: { slow: ["ການເຊື່ອມຕໍ່ໃຊ້ເວລາດົນ", "ກວດສອບອິນເຕີເນັດ (ລອງສະຫຼັບ Wi-Fi ຫຼື ຂໍ້ມູນມືຖື). ແອັບກຳລັງພະຍາຍາມຕໍ່."],
+            app: ["ເປີດ Fita chat ບໍ່ໄດ້", "ອັບເດດ “Android System WebView” ແລະ “Chrome” ໃນ Play Store ແລ້ວເປີດແອັບອີກຄັ້ງ."],
+            web: ["ເປີດ Fita chat ບໍ່ໄດ້", "ອັບເດດບຣາວເຊີ (ເຊັ່ນ Chrome) ແລ້ວເປີດໜ້ານີ້ອີກຄັ້ງ."], again: "ລອງໃໝ່" },
+          "zh-Hans": { slow: ["连接时间较长", "请检查网络（试试 Wi-Fi 或移动数据）。应用会继续尝试。"],
+            app: ["无法启动 Fita chat", "请在 Play 商店更新“Android System WebView”和“Chrome”，然后重新打开应用。"],
+            web: ["无法启动 Fita chat", "请更新浏览器（例如 Chrome），然后重新打开此页面。"], again: "重试" },
+          "zh-Hant": { slow: ["連線時間較長", "請檢查網路（試試 Wi-Fi 或行動數據）。App 會繼續嘗試。"],
+            app: ["無法啟動 Fita chat", "請在 Play 商店更新「Android System WebView」和「Chrome」，然後重新開啟 App。"],
+            web: ["無法啟動 Fita chat", "請更新瀏覽器（例如 Chrome），然後重新開啟這個頁面。"], again: "重試" }
         };
         var words = T[lang] || T.en;
         var app = /FitaAndroid\//.test(navigator.userAgent);

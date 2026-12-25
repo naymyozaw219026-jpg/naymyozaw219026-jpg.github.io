@@ -390,10 +390,14 @@ function pick(title, options, value, onPick) {
 
 function pickLanguage() {
   pick(t("language"), LANGS, getLang(), (v) => {
-    if (v === getLang()) return;
-    setLang(v);
-    document.dispatchEvent(new Event("langchange"));   // (the page is drawn again in the new language)
+    if (v !== getLang()) changeLanguage(v);
   });
+}
+
+/** Web 1.12.0: a language not used before is downloaded first (~15 KB) — without internet it stays as it is. */
+async function changeLanguage(code) {
+  if (!(await setLang(code))) toast(t("langNeedsInternet"), 5000);
+  document.dispatchEvent(new Event("langchange"));   // (the page is drawn again — in the new language)
 }
 
 function pickTheme() {
@@ -785,10 +789,7 @@ function dataPage(box) {
 function appearancePage(box) {
   box.append(
     card(t("language"),
-      radios("lang-settings", LANGS, getLang(), (v) => {
-        setLang(v);
-        document.dispatchEvent(new Event("langchange"));
-      })),
+      radios("lang-settings", LANGS, getLang(), (v) => changeLanguage(v))),
     card(t("theme"),
       radios("theme", THEMES(), localStorage.getItem("theme") || "", applyTheme)),
     card(t("textSize"),

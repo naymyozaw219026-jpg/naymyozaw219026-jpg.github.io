@@ -357,14 +357,39 @@ export function initPasswordEyes(root = document) {
 const sameDay = (a, b) => a.toDateString() === b.toDateString();
 export const sameCalendarDay = sameDay;
 
-// web 1.11.0: Korean ("12월 25일", "오후 3:30") and Thai ("25 ธ.ค.", years in the Buddhist era as Thai phones show them)
-const LOCALES = { my: "my-MM", en: "en-US", ko: "ko-KR", th: "th-TH" };
+// web 1.11.0: Korean ("12월 25일", "오후 3:30") and Thai ("25 ธ.ค.", years in the Buddhist era as Thai phones show them);
+// web 1.12.0: Vietnamese, Lao, Chinese (Simplified as in China, Traditional as in Taiwan)
+const LOCALES = { my: "my-MM", en: "en-US", ko: "ko-KR", th: "th-TH", vi: "vi-VN", lo: "lo-LA", "zh-Hans": "zh-CN", "zh-Hant": "zh-TW" };
 function locale() {
   return LOCALES[getLang()] || "en-US";
 }
 
+// Web 1.12.0: Chrome has no Lao date words (it would write "May 3, 3:30 PM") — Lao dates are written here, as
+// full ICU writes them: "3 ພຶດສະພາ 2025", "3 ພ.ພ.", "ເສົາ", "15:30". (Only when the browser can't do it itself.)
+const LAO = {
+  months: ["ມັງກອນ", "ກຸມພາ", "ມີນາ", "ເມສາ", "ພຶດສະພາ", "ມິຖຸນາ", "ກໍລະກົດ", "ສິງຫາ", "ກັນຍາ", "ຕຸລາ", "ພະຈິກ", "ທັນວາ"],
+  short: ["ມ.ກ.", "ກ.ພ.", "ມ.ນ.", "ມ.ສ.", "ພ.ພ.", "ມິ.ຖ.", "ກ.ລ.", "ສ.ຫ.", "ກ.ຍ.", "ຕ.ລ.", "ພ.ຈ.", "ທ.ວ."],
+  days: ["ອາທິດ", "ຈັນ", "ອັງຄານ", "ພຸດ", "ພະຫັດ", "ສຸກ", "ເສົາ"],
+};
+let laoKnown = null;
+
+/** Intl.DateTimeFormat for the app's language (Lao written by hand where the browser has no Lao). */
+function dateFormat(options) {
+  if (getLang() === "lo") {
+    if (laoKnown === null) laoKnown = Intl.DateTimeFormat.supportedLocalesOf(["lo-LA"]).length > 0;
+    if (!laoKnown) return { format: (date) => laoDate(date, options) };
+  }
+  return new Intl.DateTimeFormat(locale(), options);
+}
+
+function laoDate(date, { hour, weekday, month, year }) {
+  if (hour) return `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
+  if (weekday) return LAO.days[date.getDay()];
+  return [date.getDate(), (month === "short" ? LAO.short : LAO.months)[date.getMonth()], year ? date.getFullYear() : ""].filter(Boolean).join(" ");
+}
+
 export function formatTime(date) {
-  return new Intl.DateTimeFormat(locale(), { hour: "numeric", minute: "2-digit" }).format(date);
+  return dateFormat({ hour: "numeric", minute: "2-digit" }).format(date);
 }
 
 /** "Today", "Yesterday", or a date — separators between days in a chat. */
@@ -374,7 +399,7 @@ export function formatDay(date) {
   yesterday.setDate(now.getDate() - 1);
   if (sameDay(date, now)) return t("today");
   if (sameDay(date, yesterday)) return t("yesterday");
-  return new Intl.DateTimeFormat(locale(), {
+  return dateFormat({
     day: "numeric", month: "long", year: date.getFullYear() === now.getFullYear() ? undefined : "numeric",
   }).format(date);
 }
@@ -386,8 +411,8 @@ export function formatListTime(date) {
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
   if (sameDay(date, yesterday)) return t("yesterday");
-  if (now - date < 6 * 24 * 3600 * 1000) return new Intl.DateTimeFormat(locale(), { weekday: "short" }).format(date);
-  return new Intl.DateTimeFormat(locale(), { day: "numeric", month: "short" }).format(date);
+  if (now - date < 6 * 24 * 3600 * 1000) return dateFormat({ weekday: "short" }).format(date);
+  return dateFormat({ day: "numeric", month: "short" }).format(date);
 }
 
 /** 83 -> "1:23", 3723 -> "1:02:03" */
@@ -410,7 +435,7 @@ export function lastSeenText(iso) {
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
   if (sameDay(date, yesterday)) return t("lastSeenYesterday", { time: formatTime(date) });
-  return t("lastSeenDate", { date: new Intl.DateTimeFormat(locale(), { day: "numeric", month: "short" }).format(date) });
+  return t("lastSeenDate", { date: dateFormat({ day: "numeric", month: "short" }).format(date) });
 }
 
 export function formatBytes(bytes) {

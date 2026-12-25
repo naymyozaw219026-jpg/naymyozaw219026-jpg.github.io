@@ -1,36 +1,36 @@
 // Service worker: opens the app from the files kept on the phone (fast, also without internet) and shows
 // notifications for new messages and calls when the app is closed.
-const VERSION = "1.11.0";   // = APP_VERSION in js/config.js (the install checks the website serves it)
+const VERSION = "1.12.0";   // = APP_VERSION in js/config.js (the install checks the website serves it)
 const CACHE = `fita-${VERSION}`;
 // Web 1.10.17 (LOW-DATA-PLAN.md C): each of the app's own files with a fingerprint of its content (written by
 // tests/tools/shell-hashes.mjs — run it at every release; tests/update.test.mjs and deploy.ps1 check it).
 // An update downloads only the files whose fingerprint changed; the others are copied from the version
 // already on the phone (most updates change a few files: tens of KB instead of ~0.4 MB on a slow line).
 const SHELL = {
-  "./": "3738402c0f42",
-  "index.html": "3738402c0f42",
+  "./": "f7c49e9ef233",
+  "index.html": "f7c49e9ef233",
   "manifest.webmanifest": "d1d7d0f58a68",
   "css/style.css": "ab8ef751c883",
   "vendor/supabase.js": "8816af04d991",
   "vendor/qrcode.js": "f2659f3cf876",
-  "js/app.js": "02e16d5f6232",
+  "js/app.js": "61757c47193c",
   "js/auth.js": "836049238f32",
   "js/calllog.js": "f7ff6aa180cd",
   "js/calls.js": "54147553946a",
   "js/chat.js": "0b93452e63fb",
   "js/chats.js": "b48bf2036829",
-  "js/config.js": "73477b9faddb",
+  "js/config.js": "806d208b2714",
   "js/contacts.js": "3064cad5ce30",
   "js/db.js": "67dfb58b74fa",
   "js/emoji.js": "7d337958c902",
-  "js/i18n.js": "d930915f6199",
+  "js/i18n.js": "5bc6f1107491",
   "js/media.js": "2720513419f2",
   "js/presence.js": "c3cab3bc7430",
-  "js/profile.js": "034e9edadade",
+  "js/profile.js": "408b7277f701",
   "js/push.js": "67d303c28eec",
   "js/realtime.js": "bb3c623ea5f1",
   "js/sounds.js": "88a732b8a07e",
-  "js/ui.js": "f1d4b29655a0",
+  "js/ui.js": "87a15e49ef6f",
   "js/update.js": "04b4e35e2c1e",
   "js/network.js": "402adb96ae4e",
   "js/viewport.js": "a714add474db",
@@ -50,12 +50,24 @@ const SHELL = {
   "icons/badge-96.png": "369bc61f0d00",
   "icons/favicon-32.png": "c0163efa86f9",
 };
+// Web 1.12.0 (LANGUAGES-2-PLAN.md): each language other than English is its own file, and a phone keeps only
+// the one it uses (js/i18n.js says which in the "fita-lang-choice" cache). Fingerprints: as in SHELL.
+const LANG_FILES = {
+  "js/lang/my.js": "f4025f90edcd",
+  "js/lang/ko.js": "23f3447b1c78",
+  "js/lang/th.js": "00bfc0435558",
+  "js/lang/vi.js": "7a99b0edab69",
+  "js/lang/lo.js": "a76a3cad8567",
+  "js/lang/zh-Hans.js": "ff98bf0a039a",
+  "js/lang/zh-Hant.js": "649a9551f00b",
+};
+const LANG_CHOICE = "fita-lang-choice";   // not a version's copy: kept across updates
 
 // Web 1.10.12 (FAST-START-PLAN.md A): the app's own files (SHELL) come from the phone first — the app no
 // longer waits for the website to answer "not changed" about 30 files at every start (seconds on a slow
 // line in Myanmar). A new version gets its own cache, filled completely here before it takes over;
 // js/update.js reloads the app only after that.
-const SHELL_URLS = new Set(Object.keys(SHELL).map((path) => new URL(path, self.location.href).href));
+const SHELL_URLS = new Set([...Object.keys(SHELL), ...Object.keys(LANG_FILES)].map((path) => new URL(path, self.location.href).href));
 const PRINTS = "fingerprints.json";   // kept in each version's copy: the fingerprints of the files in it
 
 self.addEventListener("install", (event) => {
@@ -82,13 +94,42 @@ self.addEventListener("install", (event) => {
       if ((await fingerprint(response.clone())) !== SHELL[path]) throw new Error(`the website serves another ${path}`);
       return [path, response];
     }));
+    const langs = await langFilesToKeep(before);
     // only now, with every file at hand: this version's copy (never a half-filled one)
     const cache = await caches.open(CACHE);
-    await Promise.all(files.filter(Boolean).map(([path, response]) => cache.put(path, response)));
-    await cache.put(PRINTS, new Response(JSON.stringify(SHELL), { headers: { "content-type": "application/json" } }));
+    await Promise.all([...files, ...langs].filter(Boolean).map(([path, response]) => cache.put(path, response)));
+    const prints = { ...SHELL };
+    for (const [path] of langs) prints[path] = LANG_FILES[path];
+    await cache.put(PRINTS, new Response(JSON.stringify(prints), { headers: { "content-type": "application/json" } }));
     await self.skipWaiting();
   })());
 });
+
+/**
+ * Web 1.12.0: the language file(s) this version keeps — the language the app uses (js/i18n.js writes it in
+ * LANG_CHOICE; English needs none). Not written yet (an update from 1.11.0, whose page can't say): the ones
+ * the old copy has, else Burmese — before 1.11.0 the app was Burmese or English (which needs no file), so a
+ * Burmese phone still opens in Burmese without internet, and an English one gets only ~14 KB more, once.
+ * Each comes from the old copy when it is the same file, else from the website (checked like SHELL).
+ */
+async function langFilesToKeep(before) {
+  const choice = await caches.open(LANG_CHOICE).then((cache) => cache.match("lang-choice")).then((response) => response?.text()).catch(() => null);
+  let paths = Object.keys(LANG_FILES);
+  if (choice) paths = paths.filter((path) => path === `js/lang/${choice}.js`);
+  else {
+    const had = [];
+    if (before) for (const path of paths) if (await before.cache.match(path)) had.push(path);
+    paths = had.length ? had : paths.filter((path) => path === "js/lang/my.js");
+  }
+  return Promise.all(paths.map(async (path) => {
+    const kept = before && await before.cache.match(path);
+    if (kept && (await fingerprint(kept.clone())) === LANG_FILES[path]) return [path, kept];
+    const response = await fetch(path, { cache: "reload" });
+    if (!response.ok || response.redirected) return null;
+    if ((await fingerprint(response.clone())) !== LANG_FILES[path]) throw new Error(`the website serves another ${path}`);
+    return [path, response];
+  }));
+}
 
 /** The version already on the phone: its copy and the fingerprints of what is in it (null: none, or from
  *  before 1.10.17 — then everything is downloaded, as before). */
@@ -116,7 +157,7 @@ self.addEventListener("message", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE && key !== LANG_CHOICE).map((key) => caches.delete(key))))
       .then(() => self.clients.claim()));
 });
 

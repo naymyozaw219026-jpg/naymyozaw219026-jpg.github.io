@@ -298,9 +298,9 @@
     || (isIos && !/Safari\//.test(ua));
   const platform = isAndroid ? "android" : isIos ? "ios" : "pc";
 
-  // web 1.11.0: this page is in Burmese and English — people who use the app in Korean or Thai read English
+  // web 1.11.0: this page is in Burmese and English — people who use the app in another language read English
   const savedLang = localStorage.getItem("lang");
-  let lang = savedLang === "en" || savedLang === "ko" || savedLang === "th" ? "en" : "my";
+  let lang = savedLang && savedLang !== "my" ? "en" : "my";
 
   function render() {
     const T = TEXT[lang];
