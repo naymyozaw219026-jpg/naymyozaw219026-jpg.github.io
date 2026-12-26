@@ -7,7 +7,7 @@
 // the Android app (APK 1.4.0) shows them itself — tellApk() switches that on or off.
 // =====================================================================
 import { state } from "./db.js";
-import { $, el, avatar, personOf } from "./ui.js";
+import { $, el, avatar, personOf, photoUrlOk } from "./ui.js";
 import { t } from "./i18n.js";
 import { getConversation, chatName, onChatsChange } from "./chats.js";
 import { isGroup, groupAvatar } from "./groups.js";
@@ -108,7 +108,8 @@ function goOutside() {
     outside.push(id);
     registration.showNotification(chatName(c), {
       body: state.me?.notify_preview === false ? t("newMessages").replace(/\s*↓$/, "") : preview(c),
-      icon: (isGroup(c) ? c.photo_url : c.other_avatar_url) || "icons/icon-192.png",
+      // (only a photo the app may show — PHOTO-LINK-PLAN.md; another website's link: the app icon)
+      icon: [isGroup(c) ? c.photo_url : c.other_avatar_url].find(photoUrlOk) || "icons/icon-192.png",
       badge: "icons/badge-96.png",
       tag: `chat-${id}`,
       renotify: false,

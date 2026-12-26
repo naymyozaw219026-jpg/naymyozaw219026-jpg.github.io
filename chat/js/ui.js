@@ -1,6 +1,7 @@
 // Small helpers used by every screen: elements, icons, avatars, dialogs, menus, toasts, dates.
 import { getLang, t } from "./i18n.js";
 import { apiUrl } from "./db.js";
+import { CONFIG } from "./config.js";
 
 export const $ = (selector, root = document) => root.querySelector(selector);
 export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -85,6 +86,19 @@ const AVATAR_GRADIENTS = [
   ["#14b8a6", "#0f766e"], ["#8b5cf6", "#6d28d9"], ["#06b6d4", "#0e7490"], ["#22c55e", "#15803d"],
 ];
 
+/**
+ * true for a profile / group photo link the app may show (2026-12-26, PHOTO-LINK-PLAN.md): this project's own
+ * avatars (directly or through the bridge) or a Google photo. Another website's link is never fetched (it would
+ * tell that server who looks at the person); the database refuses such links too (schema.sql section 27).
+ */
+const GOOGLE_PHOTO = /^https:\/\/lh\d{1,2}\.googleusercontent\.com\/[A-Za-z0-9/_=.~%-]+$/;
+const AVATAR_FILE = /^\/storage\/v1\/object\/public\/avatars\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[A-Za-z0-9._-]+$/;
+export function photoUrlOk(url) {
+  if (typeof url !== "string" || !url || url.length > 1000) return false;
+  if (GOOGLE_PHOTO.test(url)) return true;
+  return [CONFIG.SUPABASE_URL, CONFIG.BRIDGE_URL].some((base) => base && url.startsWith(`${base}/`) && AVATAR_FILE.test(url.slice(base.length)));
+}
+
 /** avatar({ id, name, url }, "sm" | "" | "lg" | "xl", online) */
 export function avatar(person, size = "", online = false) {
   const name = person?.name || "?";
@@ -96,7 +110,7 @@ export function avatar(person, size = "", online = false) {
     style: { background: `linear-gradient(135deg, ${c1}, ${c2})` },
   });
   const initials = [...name.trim()][0]?.toUpperCase() || "?";
-  if (person?.url) {
+  if (photoUrlOk(person?.url)) {
     const img = el("img", { src: apiUrl(person.url), alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
     img.addEventListener("error", () => img.replaceWith(document.createTextNode(initials)));
     box.append(img);

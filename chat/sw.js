@@ -1,6 +1,6 @@
 // Service worker: opens the app from the files kept on the phone (fast, also without internet) and shows
 // notifications for new messages and calls when the app is closed.
-const VERSION = "1.12.1";   // = APP_VERSION in js/config.js (the install checks the website serves it)
+const VERSION = "1.12.2";   // = APP_VERSION in js/config.js (the install checks the website serves it)
 const CACHE = `fita-${VERSION}`;
 // Web 1.10.17 (LOW-DATA-PLAN.md C): each of the app's own files with a fingerprint of its content (written by
 // tests/tools/shell-hashes.mjs — run it at every release; tests/update.test.mjs and deploy.ps1 check it).
@@ -16,10 +16,10 @@ const SHELL = {
   "js/app.js": "61757c47193c",
   "js/auth.js": "836049238f32",
   "js/calllog.js": "f7ff6aa180cd",
-  "js/calls.js": "0d33683cad96",
+  "js/calls.js": "4a9369545931",
   "js/chat.js": "7e01580f4b55",
   "js/chats.js": "b48bf2036829",
-  "js/config.js": "4d133a018d76",
+  "js/config.js": "af68e26c43ab",
   "js/contacts.js": "3064cad5ce30",
   "js/db.js": "67dfb58b74fa",
   "js/emoji.js": "7d337958c902",
@@ -30,7 +30,7 @@ const SHELL = {
   "js/push.js": "67d303c28eec",
   "js/realtime.js": "6fa9651bf4be",
   "js/sounds.js": "88a732b8a07e",
-  "js/ui.js": "87a15e49ef6f",
+  "js/ui.js": "857c5301ac23",
   "js/update.js": "04b4e35e2c1e",
   "js/network.js": "402adb96ae4e",
   "js/viewport.js": "a714add474db",
@@ -39,7 +39,7 @@ const SHELL = {
   "js/video.js": "97c2df32018c",
   "js/report.js": "1e84c85636d6",
   "js/stories.js": "ce7d73dc697b",
-  "js/chatheads.js": "1453ce3ad1dd",
+  "js/chatheads.js": "0d849438f686",
   "js/qr.js": "80984114fca2",
   "js/accounts.js": "64ff8e7b7819",
   "js/devices.js": "ce5184ab79fc",

@@ -3,7 +3,7 @@
 // or through the TURN relay when a direct connection is impossible.
 import { sb, state, rpc, API_URL, apiUrl, findPeople } from "./db.js";
 import { CONFIG } from "./config.js";
-import { $, el, icon, avatar, personOf, toast, errorText, formatDuration, setIcon, trackOverlay, untrackOverlay, retrackOverlay, confirmDialog, alertDialog, resetZoom, hideSplash } from "./ui.js";
+import { $, el, icon, avatar, personOf, photoUrlOk, toast, errorText, formatDuration, setIcon, trackOverlay, untrackOverlay, retrackOverlay, confirmDialog, alertDialog, resetZoom, hideSplash } from "./ui.js";
 import { measureViewport } from "./viewport.js";
 import { isPermissionError, mediaPermission, showMediaHelp, updateIncomingWarning } from "./permissions.js";
 import { t } from "./i18n.js";
@@ -1226,7 +1226,7 @@ function endOnUnload() {
 // ---------------------------------------------------------------------
 
 function setBackdrop(node, url) {
-  url = apiUrl(url);
+  url = photoUrlOk(url) ? apiUrl(url) : "";   // (only a photo the app may show — PHOTO-LINK-PLAN.md)
   node.classList.toggle("blur-photo", Boolean(url));
   node.style.backgroundImage = url ? `url("${url.replace(/"/g, "%22")}")` : "";
 }
