@@ -63,7 +63,7 @@ export function initStories() {
 /** After login: live updates for new / deleted stories (a channel of its own, so nothing else depends on it). */
 export function startStories() {
   stopStories();
-  channel = sb.channel("stories-changes")
+  channel = sb.channel("stories-changes", { config: { private: true } })   // web 1.12.1: logged in only (REALTIME-PLAN.md)
     .on("postgres_changes", { event: "*", schema: "public", table: "stories" }, () => loadStories())
     .subscribe();
   loadStories();

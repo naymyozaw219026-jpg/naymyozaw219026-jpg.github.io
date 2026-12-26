@@ -18,7 +18,8 @@ export function onPresence(fn) {
 
 export function startPresence() {
   stopPresence();
-  channel = sb.channel("presence-online", { config: { presence: { key: state.me.id } } });
+  // private (web 1.12.1, REALTIME-PLAN.md): only people logged in — schema.sql section 26 decides who may join
+  channel = sb.channel("presence-online", { config: { presence: { key: state.me.id }, private: true } });
   channel
     .on("presence", { event: "sync" }, () => {
       online.clear();

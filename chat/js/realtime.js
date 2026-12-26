@@ -20,7 +20,7 @@ export function startRealtime() {
   stopRealtime();
   hadConnection = false;
   channel = sb
-    .channel("db-changes")
+    .channel("db-changes", { config: { private: true } })   // web 1.12.1: logged in only (REALTIME-PLAN.md)
     .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, (payload) =>
       handlers.messages.forEach((fn) => safely(fn, payload)))
     .on("postgres_changes", { event: "*", schema: "public", table: "calls" }, (payload) =>

@@ -626,7 +626,7 @@ function subscribeSignals(a) {
   return new Promise((resolve) => {
     const done = setTimeout(resolve, 5000);
     a.channel = sb
-      .channel(`call-${a.call.id}`)
+      .channel(`call-${a.call.id}`, { config: { private: true } })   // web 1.12.1: only the call's people (REALTIME-PLAN.md)
       .on("postgres_changes", {
         event: "INSERT", schema: "public", table: "call_signals", filter: `call_id=eq.${a.call.id}`,
       }, (payload) => onSignal(a, payload.new))

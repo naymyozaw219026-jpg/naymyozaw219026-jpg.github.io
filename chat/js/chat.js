@@ -370,7 +370,8 @@ function chatMenu() {
 
 function joinTyping(id) {
   leaveTyping();
-  typingChannel = sb.channel(`typing:${id}`, { config: { broadcast: { self: false } } });
+  // private (web 1.12.1, REALTIME-PLAN.md): only the people of this chat (schema.sql section 26)
+  typingChannel = sb.channel(`typing:${id}`, { config: { broadcast: { self: false }, private: true } });
   typingChannel
     .on("broadcast", { event: "typing" }, ({ payload }) => {
       if (payload?.user === state.me.id) return;
